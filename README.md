@@ -1,0 +1,37 @@
+# Atlas for Windows
+
+Native C# / .NET 8 / WPF usability recorder. Version 1.0.0.
+
+Download `AtlasSetup-1.0.0-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
+
+## Recording
+
+Enter participant and task details in New Record. Choose the frame rate, keyboard privacy, optional browser capture, Pupil connection, and minimize-on-start behavior. Start recording, then stop with Ctrl+Alt+F9 or the Stop button. Atlas captures the complete virtual desktop, stores physical display coordinates, and timestamps events using a monotonic clock. The first FFmpeg frame's integer timestamp anchors video alignment. Task duration excludes initialization and finalization.
+
+The optional browser extension is included in `browser_extension`. Open its folder from New Record and load it unpacked in Chrome or Edge. The recording service binds to loopback port 9877 without an administrator URL reservation.
+
+For Pupil Core, enable Pupil Remote in Pupil Capture, enter `127.0.0.1:50020`, and test the connection. Atlas estimates the clock offset and sends recording start/stop commands. For Neon or Invisible, enable the REST option and enter the Companion address shown in Streaming, such as `neon.local:8080`. REST recording commands are supported with an explicitly configured address. Actual hardware integration requires validation on the study workstation.
+
+## Review
+
+Playback includes recent sessions, search, video seeking, frame-duration steps, speed control, event tracks, comments, mouse paths, and independent mouse/gaze heatmaps. Left/right/middle clicks use L/R/M circles. Back and Forward use pink/green arrow markers. Fullscreen contains the media and its review controls. Escape restores the window. Dark and light appearance share theme resources.
+
+Mouse heatmaps aggregate sampled pointer locations. Gaze heatmaps accept calibrated screen coordinates through a CSV with `time_s,x_normalized,y_normalized`. Time is relative to video start. Coordinates use a top-left origin and range from 0 to 1. Raw scene-camera gaze coordinates require surface mapping before import. Atlas does not infer fixation counts from pointer or gaze samples.
+
+Export event CSV, aggregate session analysis, or MP4 with colored click overlays. Video exports use a separate output and preserve the original capture. Keyboard values are omitted from review exports. Privacy mode stores counts while detailed capture stores virtual-key codes in the raw session data.
+
+Import sessions folder reads recordings from the Python Atlas application, including metadata and CSV input events. Old sessions missing capture geometry show a warning because their screen coordinates cannot be reconstructed reliably.
+
+## Build
+
+Install the .NET 8 SDK and run on Windows:
+
+```powershell
+dotnet publish src/Atlas/Atlas.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o dist/app
+```
+
+Place an FFmpeg build providing gdigrab, libx264 and libass at `dist/app/ffmpeg/ffmpeg.exe`. Copy `browser_extension` into `dist/app`. Build `packaging/Atlas.iss` with Inno Setup 6.
+
+GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.0.0 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
+
+The installer is unsigned. Frame stepping uses time-based MediaElement seeking, whose exact displayed frame depends on the Windows decoder. Recording is screen-only. Synchronization is software-based and should be validated for the timing tolerance of the intended study.
