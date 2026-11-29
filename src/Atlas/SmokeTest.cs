@@ -50,6 +50,10 @@ public partial class MainWindow
                 new Progress<double>(value => exportProgress = Math.Max(exportProgress, value)));
             await Task.Delay(100);
             if (exportProgress < 99) throw new InvalidOperationException("Video export progress was not reported.");
+            string heatFile = Path.Combine(session.Folder, "heatmap.png");
+            Heatmap.SavePng(Heatmap.Create(session, data), heatFile, session.Width, session.Height);
+            await VideoExport.Export(session, data.ToArray(), Path.Combine(session.Folder, "heatmap-clicks.mp4"), null, heatFile);
+            if (new FileInfo(Path.Combine(session.Folder, "heatmap-clicks.mp4")).Length < 1000) throw new InvalidOperationException("Heatmap video export is empty.");
             SessionFiles.ExportCsv(Path.Combine(session.Folder, "export.csv"), data);
             ShowAnalysis(this, new());
             for (int i = 0; i < 40 && AnalysisTable.ItemsSource == null; i++) await Task.Delay(100);

@@ -1,4 +1,4 @@
-#define AppVersion "1.2.1"
+#define AppVersion "1.2.2"
 [Setup]
 AppId={{37E3D869-EAE5-4DFC-8C8C-F510B99548B9}
 AppName=Atlas Usability Recorder WPF

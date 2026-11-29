@@ -1,9 +1,8 @@
-Atlas WPF 1.2.1 (.NET 10)
+Atlas WPF 1.2.2 (.NET 10)
 
-- Fixed Full Analysis visibility and session table population. A damaged session no longer blocks the whole table.
-- Moved the compact update action below the appearance switch while retaining the version label near Atlas.
-- Added a persistent Chrome extension connection indicator to the sidebar.
-- Reworked the Chrome extension popup to fit its address and port controls, with accurate connection state.
-- Added FFmpeg export progress and percent to Playback. Renamed the mouse metric to Mouse distance (px), and cleared stale page status when navigating.
-
-Mouse distance is estimated from sampled screen coordinates. Chrome requires approval to load the unpacked extension.
+- Compact Playback layout gives the video more space, with a narrower session list and streamlined review controls.
+- Analysis column headers now follow the active light or dark appearance.
+- Session Export writes event and browser data, a mouse heatmap image, a video with clicks, and a video with clicks and heatmap under the session Export folder.
+- Heatmaps use all mouse movement samples from the beginning; preview and export use the same density data and color scale.
+- Click overlays use session-local display coordinates with explicit top-left drawing placement.
+- Mouse distance is the sum of distances between successive samples at most 0.5 s apart. It is measured in screen pixels and is an estimate.

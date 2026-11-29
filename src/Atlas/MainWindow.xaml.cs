@@ -73,9 +73,9 @@ public partial class MainWindow : Window
         try
         {
             availableUpdate = await AppUpdater.Latest();
-            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.1 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
+            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.2 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
         }
-        catch (Exception) { VersionLabel.Text = "Version 1.2.1"; }
+        catch (Exception) { VersionLabel.Text = "Version 1.2.2"; }
     }
     private nint WindowMessage(nint hwnd, int message, nint wparam, nint lparam, ref bool handled)
     {
@@ -232,12 +232,12 @@ public partial class MainWindow : Window
         Point Map(RecordedEvent value) => new(bounds.X + (value.X - selected.Left) * bounds.Scale, bounds.Y + (value.Y - selected.Top) * bounds.Scale);
         if (HeatOption.IsChecked == true || GazeOption.IsChecked == true)
         {
-            string key = $"{loadGeneration}/{Math.Floor(now)}/{VideoHost.ActualWidth}/{VideoHost.ActualHeight}/{HeatOption.IsChecked}/{GazeOption.IsChecked}/{gaze.Count}";
+            string key = $"{loadGeneration}/{VideoHost.ActualWidth}/{VideoHost.ActualHeight}/{HeatOption.IsChecked}/{GazeOption.IsChecked}/{gaze.Count}";
             if (key != heatKey)
             {
                 var heatCanvas = new Canvas { Width = VideoHost.ActualWidth, Height = VideoHost.ActualHeight };
-                if (HeatOption.IsChecked == true) DrawHeat(heatCanvas, WindowEvents(events, 0, now).Where(x => x.Kind == "move"), Map);
-                if (GazeOption.IsChecked == true) DrawHeat(heatCanvas, WindowEvents(gaze, 0, now), Map);
+                if (HeatOption.IsChecked == true) { var heat = Heatmap.Create(selected, events); var image = new Image { Source = heat, Width = selected.Width * bounds.Scale, Height = selected.Height * bounds.Scale, Stretch = Stretch.Fill }; Canvas.SetLeft(image, bounds.X); Canvas.SetTop(image, bounds.Y); heatCanvas.Children.Add(image); }
+                if (GazeOption.IsChecked == true) DrawHeat(heatCanvas, gaze, Map);
                 heatCanvas.Measure(new Size(heatCanvas.Width, heatCanvas.Height));
                 heatCanvas.Arrange(new Rect(0, 0, heatCanvas.Width, heatCanvas.Height));
                 var bitmap = new RenderTargetBitmap(Math.Max(1, (int)heatCanvas.Width), Math.Max(1, (int)heatCanvas.Height), 96, 96, PixelFormats.Pbgra32);
@@ -317,7 +317,7 @@ public partial class MainWindow : Window
         Timeline.Children.Clear(); string[] lanes = ["click", "scroll", "key", "browser", "comment"];
         for (int i = 0; i < lanes.Length; i++)
         {
-            double y = 9 + i * 18;
+            double y = 7 + i * 16;
             var label = new TextBlock { Text = lanes[i].ToUpperInvariant(), FontSize = 9, Foreground = (Brush)FindResource("Muted") };
             Canvas.SetTop(label, y - 5); Timeline.Children.Add(label);
             Timeline.Children.Add(new Line { X1 = LaneStart, X2 = LaneStart + TimelineWidth, Y1 = y, Y2 = y, Stroke = (Brush)FindResource("Line") });
@@ -333,7 +333,7 @@ public partial class MainWindow : Window
             }
         }
         double head = TimelineX(Video.Position.TotalSeconds);
-        Timeline.Children.Add(new Line { X1 = head, X2 = head, Y1 = 0, Y2 = 100, Stroke = Brushes.DarkOrange, StrokeThickness = 2, IsHitTestVisible = false });
+        Timeline.Children.Add(new Line { X1 = head, X2 = head, Y1 = 0, Y2 = 78, Stroke = Brushes.DarkOrange, StrokeThickness = 2, IsHitTestVisible = false });
     }
     private void TimelineSeek(object sender, MouseButtonEventArgs e) => SeekTo((e.GetPosition(Timeline).X - LaneStart) / TimelineWidth * Seek.Maximum);
     private void AddComment(object sender, RoutedEventArgs e)
@@ -351,7 +351,7 @@ public partial class MainWindow : Window
         else { WindowStyle = WindowStyle.SingleBorderWindow; WindowState = previousState; }
         Navigation.Visibility = Heading.Visibility = Insights.Visibility = PlaylistPanel.Visibility = Status.Visibility = fullscreen ? Visibility.Collapsed : Visibility.Visible;
         Root.ColumnDefinitions[0].Width = new GridLength(fullscreen ? 0 : 210);
-        PlaylistColumn.Width = new GridLength(fullscreen ? 0 : 260);
+        PlaylistColumn.Width = new GridLength(fullscreen ? 0 : 225);
         ((Grid)PlaybackPage.Parent).Margin = fullscreen ? new Thickness(8) : previousMargin;
     }
     private void OnKeyDown(object sender, KeyEventArgs e)
@@ -432,33 +432,28 @@ public partial class MainWindow : Window
     }
     private async void ExportVideo(object sender, RoutedEventArgs e)
     {
-        if (selected == null) return;
-        var dialog = new SaveFileDialog { FileName = selected.Id + "-clicks.mp4", Filter = "MP4|*.mp4" };
-        if (dialog.ShowDialog() != true) return;
-        var session = selected; var snapshot = events.ToArray();
-        if (System.IO.Path.GetFullPath(dialog.FileName).Equals(System.IO.Path.GetFullPath(System.IO.Path.Combine(session.Folder, "screen_recording.mp4")), StringComparison.OrdinalIgnoreCase)) { Status.Text = "Choose a separate output file."; return; }
-        ExportVideoButton.IsEnabled = false;
-        VideoExportProgress.Visibility = Visibility.Visible;
-        VideoExportProgressBar.Value = 0; VideoExportProgressText.Text = "Preparing export · 0%";
+        if (selected == null || !ExportVideoButton.IsEnabled) return;
+        var session = selected; var snapshot = events.ToArray(); var comments = notes.ToArray();
+        string folder = System.IO.Path.Combine(session.Folder, "Export");
+        ExportVideoButton.IsEnabled = false; VideoExportProgress.Visibility = Visibility.Visible;
+        VideoExportProgressBar.Value = 0; VideoExportProgressText.Text = "Preparing session export · 0%";
         try
         {
-            Status.Text = "Exporting video…";
-            var progress = new Progress<double>(value =>
-            {
-                VideoExportProgressBar.Value = value;
-                VideoExportProgressText.Text = $"Exporting video · {value:0}%";
-            });
-            await VideoExport.Export(session, snapshot, dialog.FileName, progress);
-            VideoExportProgressBar.Value = 100;
-            VideoExportProgressText.Text = "Video exported · 100%";
-            Status.Text = "Video exported";
+            Directory.CreateDirectory(folder);
+            await Task.Run(() => SessionFiles.ExportCsv(System.IO.Path.Combine(folder, "events.csv"), snapshot.Concat(comments)));
+            Storage.WriteJson(System.IO.Path.Combine(folder, "browser-events.json"), snapshot.Where(x => x.Kind == "browser").ToArray());
+            string heatPath = System.IO.Path.Combine(folder, "mouse-heatmap.png");
+            Heatmap.SavePng(Heatmap.Create(session, snapshot), heatPath, session.Width, session.Height);
+            var first = new Progress<double>(v => { VideoExportProgressBar.Value = v / 2; VideoExportProgressText.Text = $"Video with clicks · {v / 2:0}%"; });
+            await VideoExport.Export(session, snapshot, System.IO.Path.Combine(folder, "video-clicks.mp4"), first);
+            var second = new Progress<double>(v => { VideoExportProgressBar.Value = 50 + v / 2; VideoExportProgressText.Text = $"Video with heatmap and clicks · {50 + v / 2:0}%"; });
+            await VideoExport.Export(session, snapshot, System.IO.Path.Combine(folder, "video-heatmap-clicks.mp4"), second, heatPath);
+            VideoExportProgressBar.Value = 100; VideoExportProgressText.Text = "Session export complete · 100%";
+            Status.Text = "Session exported to " + folder;
+            OpenFolder(folder);
         }
         catch (Exception ex) { Report(ex); }
-        finally
-        {
-            ExportVideoButton.IsEnabled = true;
-            _ = HideExportProgressLater();
-        }
+        finally { ExportVideoButton.IsEnabled = true; _ = HideExportProgressLater(); }
     }
     private async Task HideExportProgressLater()
     {
