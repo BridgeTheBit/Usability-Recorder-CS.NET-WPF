@@ -35,7 +35,7 @@ public partial class MainWindow
             if (!data.Any(x => x.Kind == "click" && x.Detail == "B" && x.Time > 0)) throw new InvalidOperationException("Aligned mouse event missing.");
             if (new FileInfo(Path.Combine(session.Folder, "screen_recording.mp4")).Length < 1000) throw new InvalidOperationException("Capture output is empty.");
             await RefreshSessions(); ShowPlayback(this, new()); SessionList.SelectedItem = sessions.First(x => x.Id == session.Id);
-            await Task.Delay(2000);
+            for (int i = 0; i < 40 && Video.NaturalVideoWidth == 0; i++) await Task.Delay(250);
             if (Video.NaturalVideoWidth == 0) throw new InvalidOperationException("WPF MediaElement could not decode captured video.");
             HeatOption.IsChecked = true; PathOption.IsChecked = true;
             SeekTo(1.5); DrawOverlay(); CaptureScreenshot("smoke-dark.png");

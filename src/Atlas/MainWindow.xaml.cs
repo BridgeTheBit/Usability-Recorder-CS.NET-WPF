@@ -180,7 +180,7 @@ public partial class MainWindow : Window
             notes = SessionFiles.ReadNotes(session);
             gaze = Storage.ReadJson<List<RecordedEvent>>(System.IO.Path.Combine(session.Folder, "atlas-gaze.json")) ?? [];
             Video.Source = new Uri(System.IO.Path.Combine(session.Folder, "screen_recording.mp4"));
-            Video.Play(); Video.Pause(); Seek.Maximum = Math.Max(0.001, session.Duration);
+            Video.Play(); Seek.Maximum = Math.Max(0.001, session.Duration);
             SessionId.Text = "Session  " + session.Id; UpdateMetrics(); DrawTimeline();
             Status.Text = session.Error ?? "Session ready";
         }
@@ -193,6 +193,7 @@ public partial class MainWindow : Window
     }
     private void MediaOpened(object sender, RoutedEventArgs e)
     {
+        if (!playing) { Video.Pause(); Video.Position = TimeSpan.Zero; }
         if (Video.NaturalDuration.HasTimeSpan) Seek.Maximum = Video.NaturalDuration.TimeSpan.TotalSeconds;
         DrawTimeline();
     }
