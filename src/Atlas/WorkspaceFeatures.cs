@@ -6,6 +6,7 @@ using Atlas.Services;
 namespace Atlas;
 public partial class MainWindow
 {
+    private readonly Dictionary<SessionAnalysis, Session> analysisSessions = new(ReferenceEqualityComparer.Instance);
     private void RefreshExtensionState(bool listening = true)
     {
         connectedExtensionClients = extensionBridge?.Connections ?? 0;
@@ -73,6 +74,8 @@ public partial class MainWindow
                 catch (Exception) { return Analysis.Calculate(s, [], 0); }
             }).ToArray());
             if (AnalysisPage.Visibility != Visibility.Visible) return;
+            analysisSessions.Clear();
+            for (int i = 0; i < rows.Length; i++) analysisSessions[rows[i]] = snapshot[i];
             AnalysisTable.ItemsSource = rows;
             if (rows.Length == 0) Status.Text = "No sessions in this project. Open a project or record a session.";
         }

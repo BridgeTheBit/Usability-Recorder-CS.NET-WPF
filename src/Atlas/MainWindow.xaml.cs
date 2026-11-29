@@ -73,9 +73,9 @@ public partial class MainWindow : Window
         try
         {
             availableUpdate = await AppUpdater.Latest();
-            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.3 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
+            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.4 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
         }
-        catch (Exception) { VersionLabel.Text = "Version 1.2.3"; }
+        catch (Exception) { VersionLabel.Text = "Version 1.2.4"; }
     }
     private nint WindowMessage(nint hwnd, int message, nint wparam, nint lparam, ref bool handled)
     {
@@ -118,6 +118,8 @@ public partial class MainWindow : Window
         try
         {
             await recorder.Stop(); indicator?.Close(); indicator = null;
+            Participant.Clear(); SessionTitle.Clear(); TaskTitle.Clear();
+            try { Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), ReadSettings()); } catch (Exception) { }
             Status.Text = recorder.Current?.Error ?? "Session saved";
             await RefreshSessions();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;

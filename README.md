@@ -1,8 +1,8 @@
 # Atlas for Windows
 
-Native C# / .NET 10 / WPF usability recorder. Version 1.2.3.
+Native C# / .NET 10 / WPF usability recorder. Version 1.2.4.
 
-Download `AtlasSetup-1.2.3-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
+Download `AtlasSetup-1.2.4-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
 
 ## Recording
 
@@ -32,7 +32,7 @@ dotnet publish src/Atlas/Atlas.csproj -c Release -r win-x64 --self-contained tru
 
 Place an FFmpeg build providing gdigrab, libx264 and libass at `dist/app/ffmpeg/ffmpeg.exe`. Copy `browser_extension` into `dist/app`. Build `packaging/Atlas.iss` with Inno Setup 6.
 
-GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.2.3 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
+GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.2.4 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
 
 The installer is unsigned. Frame stepping uses time-based MediaElement seeking, whose exact displayed frame depends on the Windows decoder. Recording is screen-only. Synchronization is software-based and should be validated for the timing tolerance of the intended study.
 
@@ -47,3 +47,6 @@ Full Analysis is now a separate page and populates a session table, including wh
 
 ## Changes in 1.2.3
 Playback gives more space to the video; Session Export writes review data and click and heatmap videos into the session Export folder. Mouse heatmaps use all movement samples. Cursor distance sums consecutive samples no more than 0.5 seconds apart, in screen pixels.
+
+## Changes in 1.2.4
+New Record keeps recording controls visible and groups advanced settings. Full Analysis opens session details and a browser activity timeline on double-click. Session Export includes the event CSV.

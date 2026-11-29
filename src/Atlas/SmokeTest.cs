@@ -60,6 +60,10 @@ public partial class MainWindow
             if (AnalysisPage.Visibility != Visibility.Visible || AnalysisTable.ItemsSource is not SessionAnalysis[] rows || rows.Length == 0)
                 throw new InvalidOperationException("Full Analysis table did not populate.");
             CaptureScreenshot("smoke-analysis.png");
+            var details = new SessionDetailsWindow(session, data, SessionFiles.ReadNotes(session)) { Owner = this };
+            details.Show(); await Task.Delay(200); details.UpdateLayout();
+            if (!details.IsVisible || !details.Title.Contains("Session details")) throw new InvalidOperationException("Session details window did not open.");
+            details.Close();
             ShowPlayback(this, new());
             if (Status.Text == "Video exported") throw new InvalidOperationException("Export status leaked to another page.");
             Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "dark and light themes", "media-only fullscreen", "click video export with progress", "CSV export", "browser WebSocket protocol and connection indicator", "mouse heatmap and path rendering", "Full Analysis table" } });
