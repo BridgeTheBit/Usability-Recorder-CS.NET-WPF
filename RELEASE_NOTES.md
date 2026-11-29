@@ -1,4 +1,4 @@
-First native Windows edition of Atlas, built with C# / .NET 8 and WPF.
+First native Windows edition of Atlas, built with C# / .NET 10 and WPF.
 
 - Integrated recording and playback workspace with dark and light themes.
 - Desktop recording, monotonic input timestamps, physical-coordinate mouse overlays, browser events, and active-window tracking.

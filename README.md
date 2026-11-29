@@ -1,6 +1,6 @@
 # Atlas for Windows
 
-Native C# / .NET 8 / WPF usability recorder. Version 1.0.0.
+Native C# / .NET 10 / WPF usability recorder. Version 1.0.0.
 
 Download `AtlasSetup-1.0.0-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
 
@@ -24,7 +24,7 @@ Import sessions folder reads recordings from the Python Atlas application, inclu
 
 ## Build
 
-Install the .NET 8 SDK and run on Windows:
+Install the .NET 10 SDK and run on Windows:
 
 ```powershell
 dotnet publish src/Atlas/Atlas.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o dist/app

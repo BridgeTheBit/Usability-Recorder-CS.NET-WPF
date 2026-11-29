@@ -261,12 +261,12 @@ public partial class MainWindow : Window
         double width = Math.Max(1, Timeline.ActualWidth - 75);
         for (int i = 0; i < lanes.Length; i++)
         {
-            var label = new TextBlock { Text = lanes[i].ToUpperInvariant(), FontSize = 9, Foreground = (Brush)FindResource("Muted") }; Canvas.SetTop(label, i * 20 + 2); Timeline.Children.Add(label);
-            var line = new Line { X1 = 70, X2 = width + 70, Y1 = i * 20 + 9, Y2 = i * 20 + 9, Stroke = (Brush)FindResource("Line") }; Timeline.Children.Add(line);
+            var label = new TextBlock { Text = lanes[i].ToUpperInvariant(), FontSize = 9, Foreground = (Brush)FindResource("Muted") }; Canvas.SetTop(label, i * 16 + 2); Timeline.Children.Add(label);
+            var line = new Line { X1 = 70, X2 = width + 70, Y1 = i * 16 + 9, Y2 = i * 16 + 9, Stroke = (Brush)FindResource("Line") }; Timeline.Children.Add(line);
             foreach (var value in events.Concat(notes).Where(x => x.Kind == lanes[i]).GroupBy(x => (int)(x.Time / Math.Max(0.001, Seek.Maximum) * width)).Select(group => group.First()))
             {
                 var dot = new Ellipse { Width = 4, Height = 6, Fill = EventColor(value.Kind == "click" ? value.Detail : i == 1 ? "R" : i == 2 ? "M" : i == 4 ? "B" : "F") };
-                Canvas.SetLeft(dot, 70 + Math.Clamp(value.Time / Math.Max(0.001, Seek.Maximum), 0, 1) * width); Canvas.SetTop(dot, i * 20 + 6); Timeline.Children.Add(dot);
+                Canvas.SetLeft(dot, 70 + Math.Clamp(value.Time / Math.Max(0.001, Seek.Maximum), 0, 1) * width); Canvas.SetTop(dot, i * 16 + 6); Timeline.Children.Add(dot);
             }
         }
     }
