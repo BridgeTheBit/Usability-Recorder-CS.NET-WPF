@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Atlas.Models;
 namespace Atlas.Services;
-public sealed class BrowserBridge(Action<RecordedEvent> emit, Func<double> clock) : IAsyncDisposable
+public sealed class BrowserBridge(Action<RecordedEvent> emit, Func<double> clock, Action<string>? connection = null) : IAsyncDisposable
 {
     private readonly TcpListener listener = new(IPAddress.Loopback, 9877);
     private readonly CancellationTokenSource cancellation = new();
@@ -48,6 +48,7 @@ public sealed class BrowserBridge(Action<RecordedEvent> emit, Func<double> clock
             string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), cancellation.Token);
             using var socket = WebSocket.CreateFromStream(stream, true, null, TimeSpan.FromSeconds(20));
+            connection?.Invoke("connected");
             await socket.SendAsync(Encoding.UTF8.GetBytes("{\"cmd\":\"start_recording\"}"), WebSocketMessageType.Text, true, cancellation.Token);
             var buffer = new byte[8192];
             while (socket.State == WebSocketState.Open && !cancellation.IsCancellationRequested)
@@ -63,7 +64,7 @@ public sealed class BrowserBridge(Action<RecordedEvent> emit, Func<double> clock
                 if (json.RootElement.TryGetProperty("event", out _)) emit(new(clock(), "browser", Detail: json.RootElement.GetRawText()));
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException or JsonException) { }
+        catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException or JsonException) { connection?.Invoke("disconnected: " + e.Message); }
     }
     public async ValueTask DisposeAsync()
     {

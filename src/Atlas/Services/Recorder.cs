@@ -20,6 +20,7 @@ public sealed class Recorder
     private bool processStarted;
     private readonly List<string> errors = new();
     private BrowserBridge? browser;
+    private SessionLog? journal;
     public Session? Current { get; private set; }
     public double Elapsed => clock.Elapsed.TotalSeconds;
     public event Action<string>? Failed;
@@ -28,11 +29,14 @@ public sealed class Recorder
         if (process != null) throw new InvalidOperationException("A recording is already active.");
         if (!File.Exists(FFmpeg)) throw new FileNotFoundException("Bundled FFmpeg is missing. Reinstall Atlas.");
         settings = config; errors.Clear(); pupilStarted = false;
-        var bounds = NativeInput.Desktop();
+        var displays = Displays.Get();
+        var selectedDisplays = config.DisplaySelection == 0 ? displays : displays.Where(x => x.Index == config.DisplaySelection).ToList();
+        if (selectedDisplays.Count == 0) throw new InvalidOperationException("Selected monitor is disconnected. Refresh display selection.");
+        var bounds = Displays.Bounds(selectedDisplays);
         var safe = Regex.Replace(config.Participant.Trim(), "[^a-zA-Z0-9_-]", "_");
         string id = $"{safe}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}";
-        Current = new Session { Id = id, Participant = config.Participant, Task = config.Task, Label = config.Label, Folder = Path.Combine(Storage.Root, "sessions", id), Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Fps = config.Fps };
-        Directory.CreateDirectory(Current.Folder); Current.Save();
+        Current = new Session { Id = id, Participant = config.Participant, Task = config.Task, Label = config.Label, Folder = Path.Combine(string.IsNullOrWhiteSpace(config.ProjectRoot) ? Storage.Root : config.ProjectRoot, "sessions", id), Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Fps = config.Fps, DisplaySelection = config.DisplaySelection };
+        Directory.CreateDirectory(Current.Folder); journal = new SessionLog(Current.Folder); journal.Write("session", "created", new { Current.Id, config.Fps, config.DisplaySelection, screens = selectedDisplays }); Current.Save();
         queue = Channel.CreateUnbounded<RecordedEvent>(new UnboundedChannelOptions { SingleReader = true });
         string eventsFile = Path.Combine(Current.Folder, "events.jsonl");
         writer = Task.Run(async () =>
@@ -44,7 +48,7 @@ public sealed class Recorder
         double epoch = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - Elapsed;
         var ready = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
         var start = new ProcessStartInfo(FFmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardError = true };
-        string[] args = ["-y", "-hide_banner", "-copyts", "-f", "gdigrab", "-framerate", config.Fps.ToString(), "-draw_mouse", "1", "-i", "desktop", "-vf", "showinfo,setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", "-fps_mode", "vfr", "-movflags", "+faststart", Path.Combine(Current.Folder, "screen_recording.mp4")];
+        string[] args = ["-y", "-hide_banner", "-copyts", "-f", "gdigrab", "-framerate", config.Fps.ToString(), "-draw_mouse", "1", "-offset_x", bounds.Left.ToString(CultureInfo.InvariantCulture), "-offset_y", bounds.Top.ToString(CultureInfo.InvariantCulture), "-video_size", $"{bounds.Width}x{bounds.Height}", "-i", "desktop", "-vf", "showinfo,setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", "-fps_mode", "vfr", "-movflags", "+faststart", Path.Combine(Current.Folder, "screen_recording.mp4")];
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = new Process { StartInfo = start, EnableRaisingEvents = true };
         var log = new StreamWriter(Path.Combine(Current.Folder, "capture.log")) { AutoFlush = true };
@@ -70,27 +74,30 @@ public sealed class Recorder
         };
         try
         {
+            journal?.Write("ffmpeg", "starting", new { codec = "libx264", preset = "ultrafast", fps = config.Fps, bounds });
             processStarted = process.Start();
             if (!processStarted) throw new IOException("Cannot start screen capture.");
             process.BeginErrorReadLine();
             double offset = await ready.Task.WaitAsync(TimeSpan.FromSeconds(20));
             if (offset < -1 || offset > Elapsed + 1) throw new IOException("Screen capture returned an invalid timestamp.");
-            Current.VideoOffset = offset;
+            Current.VideoOffset = offset; journal?.Write("ffmpeg", "first_frame", new { offset });
             accepting = true;
-            input = new NativeInput(() => Elapsed, Emit, config.Privacy);
-            if (config.Browser) { browser = new BrowserBridge(Emit, () => Elapsed); browser.Start(); }
+            input = new NativeInput(() => Elapsed, Emit, config.Privacy); journal?.Write("input", "hooks_active", new { config.Privacy });
+            if (config.Browser) { browser = new BrowserBridge(Emit, () => Elapsed, state => Log("browser", state)); browser.Start(); journal?.Write("browser", "listener_active", new { port = 9877 }); }
             if (config.Pupil)
             {
+                journal?.Write("pupil", "connecting", new { config.PupilAddress, config.PupilRealtime });
                 if (config.PupilRealtime) await PupilClient.Realtime(config.PupilAddress, "recording:start");
                 else Current.PupilClockOffset = await PupilClient.Start(config.PupilAddress, () => Elapsed);
-                pupilStarted = true;
+                pupilStarted = true; journal?.Write("pupil", "recording_started", new { Current.PupilClockOffset });
             }
             if (process.HasExited) throw new IOException("Screen capture stopped during initialization.");
             Current.TaskStart = Elapsed;
-            Current.Status = "Recording"; Current.Save();
+            Current.Status = "Recording"; Current.Save(); journal?.Write("session", "task_started", new { Current.TaskStart });
         }
-        catch
+        catch (Exception e)
         {
+            journal?.Write("session", "startup_failed", new { error = e.ToString() });
             await Stop();
             Current.Status = "Failed"; Current.Save();
             throw;
@@ -98,17 +105,18 @@ public sealed class Recorder
     }
     private StreamWriter? captureLog;
     public void Emit(RecordedEvent value) { if (accepting) queue?.Writer.TryWrite(value); }
+    public void Log(string module, string action, object? details = null) => journal?.Write(module, action, details);
     public async Task Stop()
     {
         if (Current == null) return;
         double stop = Elapsed;
-        accepting = false;
-        input?.Dispose(); input = null;
-        if (browser != null) { try { await browser.DisposeAsync(); } catch (Exception e) { errors.Add(e.Message); } browser = null; }
+        accepting = false; journal?.Write("session", "stop_requested", new { elapsed = stop });
+        input?.Dispose(); input = null; journal?.Write("input", "hooks_stopped");
+        if (browser != null) { try { await browser.DisposeAsync(); } catch (Exception e) { errors.Add(e.Message); } browser = null; journal?.Write("browser", "listener_stopped"); }
         if (pupilStarted)
         {
             try { if (settings.PupilRealtime) await PupilClient.Realtime(settings.PupilAddress, "recording:stop_and_save"); else await PupilClient.Stop(settings.PupilAddress); } catch (Exception e) { errors.Add(e.Message); }
-            pupilStarted = false;
+            pupilStarted = false; journal?.Write("pupil", "stop_requested");
         }
         if (process != null)
         {
@@ -121,6 +129,7 @@ public sealed class Recorder
                 }
                 if (processStarted) process.WaitForExit();
                 if (processStarted && process.ExitCode != 0) errors.Add("FFmpeg exit code " + process.ExitCode);
+                journal?.Write("ffmpeg", "stopped", new { exitCode = processStarted ? process.ExitCode : -1 });
             }
             catch (Exception e) { errors.Add(e.Message); if (processStarted && !process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); } }
             finally { process.Dispose(); process = null; processStarted = false; captureLog?.Dispose(); captureLog = null; }
@@ -131,6 +140,6 @@ public sealed class Recorder
         Current.Duration = Math.Max(0, stop - Current.TaskStart);
         Current.Status = errors.Count == 0 ? "Complete" : "Incomplete";
         Current.Error = errors.Count == 0 ? null : string.Join(Environment.NewLine, errors);
-        Current.Save(); clock.Stop();
+        Current.Save(); journal?.Write("session", "finalized", new { Current.Status, Current.Duration, Current.Error }); journal?.Dispose(); journal = null; clock.Stop();
     }
 }

@@ -18,6 +18,7 @@ public sealed class Session
     public int Width { get; set; }
     public int Height { get; set; }
     public int Fps { get; set; } = 30;
+    public int DisplaySelection { get; set; } = 0;
     public string Status { get; set; } = "Starting";
     public string? Error { get; set; }
     public double? PupilClockOffset { get; set; }
@@ -32,6 +33,8 @@ public sealed class Settings
     public string Task { get; set; } = "";
     public string Label { get; set; } = "";
     public bool Minimize { get; set; } = true;
+    public int DisplaySelection { get; set; } = 0;
+    public string ProjectRoot { get; set; } = "";
     public bool Privacy { get; set; } = true;
     public bool Light { get; set; }
     public bool Browser { get; set; }

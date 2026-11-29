@@ -1,8 +1,8 @@
 # Atlas for Windows
 
-Native C# / .NET 10 / WPF usability recorder. Version 1.0.0.
+Native C# / .NET 10 / WPF usability recorder. Version 1.1.0.
 
-Download `AtlasSetup-1.0.0-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
+Download `AtlasSetup-1.1.0-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
 
 ## Recording
 
@@ -32,6 +32,9 @@ dotnet publish src/Atlas/Atlas.csproj -c Release -r win-x64 --self-contained tru
 
 Place an FFmpeg build providing gdigrab, libx264 and libass at `dist/app/ffmpeg/ffmpeg.exe`. Copy `browser_extension` into `dist/app`. Build `packaging/Atlas.iss` with Inno Setup 6.
 
-GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.0.0 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
+GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.1.0 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
 
 The installer is unsigned. Frame stepping uses time-based MediaElement seeking, whose exact displayed frame depends on the Windows decoder. Recording is screen-only. Synchronization is software-based and should be validated for the timing tolerance of the intended study.
+
+## Changes in 1.1.0
+Session diagnostics in session.log.jsonl include UTC timestamps, capture codec, monitor bounds, module startup/shutdown and Pupil/browser connection events. New Record offers a monitor map and per-monitor or combined capture. Open project indexes nested sessions. Playback uses one aligned timeline with a playhead and ranged comments. A compact always-on-top recording indicator offers Stop. Chrome extension setup opens the extension folder and installation instructions for Chrome approval.

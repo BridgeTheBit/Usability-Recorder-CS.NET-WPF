@@ -11,7 +11,7 @@ public static class SessionFiles
     {
         if (!Directory.Exists(root)) return [];
         var result = new List<Session>();
-        foreach (var folder in Directory.EnumerateDirectories(root).Prepend(root))
+        foreach (var folder in Directory.EnumerateDirectories(root, "*", System.IO.SearchOption.AllDirectories).Prepend(root))
         {
             try
             {
