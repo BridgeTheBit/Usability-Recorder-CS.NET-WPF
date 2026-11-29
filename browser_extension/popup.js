@@ -11,6 +11,7 @@
 const dot          = document.getElementById("dot");
 const statusText   = document.getElementById("status-text");
 const portDisplay  = document.getElementById("port-display");
+const hostInput    = document.getElementById("host-input");
 const portInput    = document.getElementById("port-input");
 const setPortBtn   = document.getElementById("set-port-btn");
 const statVisits   = document.getElementById("stat-visits");
@@ -24,7 +25,7 @@ const recentTime   = document.getElementById("recent-time");
 
 function refreshUI() {
   chrome.storage.local.get(
-    ["ws_status", "ws_port", "visit_count", "unique_urls", "unique_domains",
+    ["ws_status", "ws_port", "ws_host", "visit_count", "unique_urls", "unique_domains",
      "last_event", "is_recording", "connected_tabs"],
     (data) => {
       // Connection status
@@ -64,7 +65,8 @@ function refreshUI() {
       // Port
       const port = data.ws_port || 9877;
       portDisplay.textContent = port;
-      portInput.value = port;
+      if (document.activeElement !== portInput) portInput.value = port;
+      if (document.activeElement !== hostInput) hostInput.value = data.ws_host || "127.0.0.1";
 
       // Stats
       statVisits.textContent  = data.visit_count   || 0;
@@ -99,9 +101,12 @@ setPortBtn.addEventListener("click", () => {
     portInput.style.borderColor = "#c62828";
     return;
   }
+  const host = hostInput.value.trim();
+  if (!["localhost", "127.0.0.1"].includes(host)) { hostInput.style.borderColor = "#c62828"; return; }
+  hostInput.style.borderColor = "";
   portInput.style.borderColor = "";
   // Save to storage — content.js tabs listen to storage.onChanged and reconnect
-  chrome.storage.local.set({ ws_port: newPort });
+  chrome.storage.local.set({ ws_port: newPort, ws_host: host });
   portDisplay.textContent = newPort;
   dot.className = "dot connecting";
   statusText.textContent = "Reconnecting…";

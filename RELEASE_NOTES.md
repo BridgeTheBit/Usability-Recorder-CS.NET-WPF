@@ -1,10 +1,10 @@
-Atlas WPF 1.1.0 (.NET 10)
+Atlas WPF 1.2.0 (.NET 10)
 
-- Timestamped per-session module diagnostics and full FFmpeg capture log.
-- Maximized startup, display selection, and floating recording indicator.
-- Chrome extension setup guidance and recursive project opening.
-- Shared timeline scale and orange playhead, ranged comments and yellow video subtitles.
-- Accumulated full-frame mouse heatmap and Observer FUTURE navigation.
-- Windows installer and portable archive.
+- In-app update check with verified portable download and update progress. A helper replaces application files after exit and keeps session data.
+- Capitalized Atlas branding and portable archive name.
+- Playback shortcuts for play/pause, frame steps, and adjacent sessions, plus frame counters and timeline legend.
+- Live monitor previews and selection without a dropdown. Events are restricted to the selected capture bounds.
+- Extension listener starts with the app, connection state and port appear in New Record, and extension host/port can be configured for loopback.
+- Full Analysis lists session-level mouse travel, samples, click, keyboard, scroll, browser, window, and comment metrics with CSV export.
 
-Chrome requires manual confirmation of unpacked extension installation. Hardware eye tracker timing and multi-monitor DPI layouts should be checked on the target workstation.
+The mouse distance is estimated from sampled cursor positions in screen pixels. Chrome still requires manual approval to load an unpacked extension. The update helper preserves the installed data folder and verifies the release archive checksum.

@@ -2,6 +2,10 @@ using System.IO;
 using System.Text.Json;
 namespace Atlas.Models;
 public record RecordedEvent(double Time, string Kind, double X = 0, double Y = 0, string Detail = "", double Duration = 0);
+public record CaptureArea(int Left, int Top, int Width, int Height)
+{
+    public bool Contains(double x, double y) => x >= Left && x < Left + Width && y >= Top && y < Top + Height;
+}
 public sealed class Session
 {
     public string Id { get; set; } = "";
@@ -17,6 +21,8 @@ public sealed class Session
     public int Top { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
+    public List<CaptureArea> CaptureAreas { get; set; } = [];
+    public bool Contains(double x, double y) => (CaptureAreas.Count > 0 ? CaptureAreas : [new(Left, Top, Width, Height)]).Any(a => a.Contains(x, y));
     public int Fps { get; set; } = 30;
     public int DisplaySelection { get; set; } = 0;
     public string Status { get; set; } = "Starting";
@@ -37,6 +43,7 @@ public sealed class Settings
     public string ProjectRoot { get; set; } = "";
     public bool Privacy { get; set; } = true;
     public bool Light { get; set; }
+    public int BrowserPort { get; set; } = 9877;
     public bool Browser { get; set; }
     public bool Pupil { get; set; }
     public bool PupilRealtime { get; set; }

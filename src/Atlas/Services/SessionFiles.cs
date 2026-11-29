@@ -121,11 +121,12 @@ public static class SessionFiles
     }
     public static void ExportAnalysis(string path, IEnumerable<Session> sessions)
     {
-        using var output = new StreamWriter(path, false, new UTF8Encoding(true)); output.WriteLine("session,participant,task,duration_s,clicks,keys,scrolls,status");
+        using var output = new StreamWriter(path, false, new UTF8Encoding(true)); output.WriteLine("session,participant,task,duration_s,clicks,keys,scrolls,mouse_distance_px,mouse_samples,browser_events,window_changes,comments,status");
         foreach (var session in sessions)
         {
             var events = ReadEvents(session).Where(x => session.TaskEnd <= session.TaskStart || (x.Time + session.VideoOffset >= session.TaskStart && x.Time + session.VideoOffset <= session.TaskEnd)).ToList();
-            output.WriteLine(FormattableString.Invariant($"{Quote(session.Id)},{Quote(session.Participant)},{Quote(session.Task)},{session.Duration:F3},{events.Count(x => x.Kind == "click")},{events.Count(x => x.Kind == "key")},{events.Count(x => x.Kind == "scroll")},{Quote(session.Status)}"));
+            var analysis = Analysis.Calculate(session, events, ReadNotes(session).Count);
+            output.WriteLine(FormattableString.Invariant($"{Quote(session.Id)},{Quote(session.Participant)},{Quote(session.Task)},{session.Duration:F3},{analysis.Clicks},{analysis.Keys},{analysis.Scrolls},{analysis.MouseDistance},{analysis.MouseSamples},{analysis.BrowserEvents},{analysis.WindowChanges},{analysis.Comments},{Quote(session.Status)}"));
         }
     }
 }

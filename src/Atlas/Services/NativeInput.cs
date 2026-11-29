@@ -43,6 +43,16 @@ public sealed class NativeInput : IDisposable
         return CallNextHookEx(keyHook, code, message, data);
     }
     public static (int Left, int Top, int Width, int Height) Desktop() => (GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
+    public static bool IsPointInside(int left, int top, int width, int height)
+    {
+        return GetCursorPos(out var point) && point.X >= left && point.X < left + width && point.Y >= top && point.Y < top + height;
+    }
+    public static bool CursorPosition(out int x, out int y)
+    {
+        bool found = GetCursorPos(out var point);
+        x = point.X; y = point.Y; return found;
+    }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
     public static string ForegroundTitle()
     {
         var text = new StringBuilder(1024); GetWindowText(GetForegroundWindow(), text, text.Capacity); return text.ToString();

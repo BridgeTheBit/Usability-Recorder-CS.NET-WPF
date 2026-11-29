@@ -28,6 +28,7 @@
 
 const DEFAULT_PORT = 9877;
 let WS_PORT = DEFAULT_PORT;
+let WS_HOST = "127.0.0.1";
 let socket = null;
 let isConnected = false;
 let isRecording = false;
@@ -123,12 +124,12 @@ function connect() {
                  socket.readyState === WebSocket.OPEN)) return;
 
   try {
-    socket = new WebSocket(`ws://127.0.0.1:${WS_PORT}`);
+    socket = new WebSocket(`ws://${WS_HOST}:${WS_PORT}`);
 
     socket.onopen = () => {
       isConnected = true;
       setStatus("connected");
-      console.log(`[WebTracker BG] Connected to ws://127.0.0.1:${WS_PORT}`);
+      console.log(`[WebTracker BG] Connected to ws://${WS_HOST}:${WS_PORT}`);
       // Flush any queued events
       while (eventQueue.length > 0 && isRecording) {
         const ev = eventQueue.shift();
@@ -215,6 +216,7 @@ function setStatus(status) {
   chrome.storage.local.set({
     ws_status:    status,
     ws_port:      WS_PORT,
+    ws_host:      WS_HOST,
     active_tabs:  activePorts.size,
     is_recording: isRecording,
   });
@@ -366,12 +368,27 @@ chrome.runtime.onStartup.addListener(injectIntoExistingTabs);
 
 // ─── Restore State on SW Wake-up ──────────────────────────────────────────────
 
-chrome.storage.local.get(["ws_port"], (result) => {
+chrome.storage.local.get(["ws_port", "ws_host"], (result) => {
+  if (["127.0.0.1", "localhost"].includes(result.ws_host)) WS_HOST = result.ws_host;
   if (result.ws_port) WS_PORT = parseInt(result.ws_port, 10) || DEFAULT_PORT;
 
   // Restore recording state from session storage
   chrome.storage.session.get(["isRecording"], (s) => {
     isRecording = s.isRecording || false;
+    connect();
+  });
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || (!changes.ws_port && !changes.ws_host)) return;
+  if (changes.ws_port?.newValue === changes.ws_port?.oldValue && changes.ws_host?.newValue === changes.ws_host?.oldValue) return;
+  chrome.storage.local.get(["ws_port", "ws_host"], data => {
+    const newPort = parseInt(data.ws_port, 10) || DEFAULT_PORT;
+    const newHost = ["127.0.0.1", "localhost"].includes(data.ws_host) ? data.ws_host : "127.0.0.1";
+    if (WS_PORT === newPort && WS_HOST === newHost) return;
+    WS_PORT = newPort;
+    WS_HOST = newHost;
+    if (socket) { socket.onclose = null; socket.close(); socket = null; }
     connect();
   });
 });

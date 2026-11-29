@@ -8,8 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>atlas.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <AssemblyName>Atlas</AssemblyName>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NetMQ" Version="4.0.1.13" /></ItemGroup>
+  <ItemGroup><Content Include="../../packaging/update.ps1" Link="packaging/update.ps1" CopyToPublishDirectory="Always" /></ItemGroup>
 </Project>

@@ -20,6 +20,7 @@ public sealed class Recorder
     private bool processStarted;
     private readonly List<string> errors = new();
     private BrowserBridge? browser;
+    public void AttachBrowser(BrowserBridge service) => browser = service;
     private SessionLog? journal;
     public Session? Current { get; private set; }
     public double Elapsed => clock.Elapsed.TotalSeconds;
@@ -35,7 +36,7 @@ public sealed class Recorder
         var bounds = Displays.Bounds(selectedDisplays);
         var safe = Regex.Replace(config.Participant.Trim(), "[^a-zA-Z0-9_-]", "_");
         string id = $"{safe}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}";
-        Current = new Session { Id = id, Participant = config.Participant, Task = config.Task, Label = config.Label, Folder = Path.Combine(string.IsNullOrWhiteSpace(config.ProjectRoot) ? Storage.Root : config.ProjectRoot, "sessions", id), Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Fps = config.Fps, DisplaySelection = config.DisplaySelection };
+        Current = new Session { Id = id, Participant = config.Participant, Task = config.Task, Label = config.Label, Folder = Path.Combine(string.IsNullOrWhiteSpace(config.ProjectRoot) ? Storage.Root : config.ProjectRoot, "sessions", id), Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, CaptureAreas = selectedDisplays.Select(x => new CaptureArea(x.Left, x.Top, x.Width, x.Height)).ToList(), Fps = config.Fps, DisplaySelection = config.DisplaySelection };
         Directory.CreateDirectory(Current.Folder); journal = new SessionLog(Current.Folder); journal.Write("session", "created", new { Current.Id, config.Fps, config.DisplaySelection, screens = selectedDisplays }); Current.Save();
         queue = Channel.CreateUnbounded<RecordedEvent>(new UnboundedChannelOptions { SingleReader = true });
         string eventsFile = Path.Combine(Current.Folder, "events.jsonl");
@@ -83,7 +84,7 @@ public sealed class Recorder
             Current.VideoOffset = offset; journal?.Write("ffmpeg", "first_frame", new { offset });
             accepting = true;
             input = new NativeInput(() => Elapsed, Emit, config.Privacy); journal?.Write("input", "hooks_active", new { config.Privacy });
-            if (config.Browser) { browser = new BrowserBridge(Emit, () => Elapsed, state => Log("browser", state)); browser.Start(); journal?.Write("browser", "listener_active", new { port = 9877 }); }
+            if (config.Browser) { browser?.SetRecording(true); journal?.Write("browser", "recording_enabled", new { port = config.BrowserPort, connections = browser?.Connections }); }
             if (config.Pupil)
             {
                 journal?.Write("pupil", "connecting", new { config.PupilAddress, config.PupilRealtime });
@@ -104,7 +105,18 @@ public sealed class Recorder
         }
     }
     private StreamWriter? captureLog;
-    public void Emit(RecordedEvent value) { if (accepting) queue?.Writer.TryWrite(value); }
+    public void Emit(RecordedEvent value)
+    {
+        if (!accepting) return;
+        var session = Current;
+        if (session == null) return;
+        if (value.Kind is "move" or "click" or "click_release" or "scroll" && !session.Contains(value.X, value.Y)) return;
+        if (value.Kind is "key" or "key_release" or "browser" or "window")
+        {
+            if (!NativeInput.CursorPosition(out var x, out var y) || !session.Contains(x, y)) return;
+        }
+        queue?.Writer.TryWrite(value);
+    }
     public void Log(string module, string action, object? details = null) => journal?.Write(module, action, details);
     public async Task Stop()
     {
@@ -112,7 +124,7 @@ public sealed class Recorder
         double stop = Elapsed;
         accepting = false; journal?.Write("session", "stop_requested", new { elapsed = stop });
         input?.Dispose(); input = null; journal?.Write("input", "hooks_stopped");
-        if (browser != null) { try { await browser.DisposeAsync(); } catch (Exception e) { errors.Add(e.Message); } browser = null; journal?.Write("browser", "listener_stopped"); }
+        if (browser != null) { browser.SetRecording(false); journal?.Write("browser", "recording_disabled"); }
         if (pupilStarted)
         {
             try { if (settings.PupilRealtime) await PupilClient.Realtime(settings.PupilAddress, "recording:stop_and_save"); else await PupilClient.Stop(settings.PupilAddress); } catch (Exception e) { errors.Add(e.Message); }

@@ -38,7 +38,11 @@ public partial class MainWindow : Window
     private double? commentStart, commentEnd;
     private string projectRoot = Storage.Root;
     private RecordingIndicator? indicator;
+    private BrowserBridge? extensionBridge;
+    private int connectedExtensionClients;
     private readonly List<Display> displays = new();
+    private int browserPort = 9877;
+    private DateTime nextDisplayPreview = DateTime.MinValue;
     public MainWindow()
     {
         InitializeComponent();
@@ -48,7 +52,7 @@ public partial class MainWindow : Window
             projectRoot = string.IsNullOrWhiteSpace(config.ProjectRoot) ? Storage.Root : config.ProjectRoot;
             Participant.Text = config.Participant; TaskTitle.Text = config.Task; SessionTitle.Text = config.Label; FrameRate.Text = config.Fps.ToString();
             MinimizeOption.IsChecked = config.Minimize; PrivacyOption.IsChecked = config.Privacy;
-            BrowserOption.IsChecked = config.Browser; PupilOption.IsChecked = config.Pupil; PupilAddress.Text = config.PupilAddress; RealtimeOption.IsChecked = config.PupilRealtime; LightTheme.IsChecked = config.Light;
+            browserPort = config.BrowserPort; BrowserPortInput.Text = browserPort.ToString(); BrowserOption.IsChecked = config.Browser; PupilOption.IsChecked = config.Pupil; PupilAddress.Text = config.PupilAddress; RealtimeOption.IsChecked = config.PupilRealtime; LightTheme.IsChecked = config.Light;
         }
         catch (Exception e) { Status.Text = "Settings could not be loaded: " + e.Message; }
         SourceInitialized += (_, _) =>
@@ -58,11 +62,20 @@ public partial class MainWindow : Window
             if (!NativeInput.RegisterHotKey(handle, 1, 0x4003, 0x78)) Status.Text = "Stop shortcut unavailable. Use the Stop recording button.";
         };
         recorder.Failed += message => Dispatcher.BeginInvoke(async () => { Status.Text = message; await FinishRecording(); });
+        selectedDisplay = Storage.ReadJson<Settings>(System.IO.Path.Combine(Storage.Root, "settings.json"))?.DisplaySelection ?? 0;
         RefreshDisplays();
-        var savedDisplay = Storage.ReadJson<Settings>(System.IO.Path.Combine(Storage.Root, "settings.json"))?.DisplaySelection ?? 0;
-        DisplayChoice.SelectedItem = displays.FirstOrDefault(x => x.Index == savedDisplay) ?? (object)"All displays";
+        StartExtensionListener();
         timer.Tick += Tick; timer.Start();
-        Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--smoke-test")) await SmokeTest(); else await RefreshSessions(); };
+        Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--smoke-test")) await SmokeTest(); else { await RefreshSessions(); _ = CheckForUpdates(); } };
+    }
+    private async Task CheckForUpdates()
+    {
+        try
+        {
+            availableUpdate = await AppUpdater.Latest();
+            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.0 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
+        }
+        catch (Exception) { VersionLabel.Text = "Version 1.2.0"; }
     }
     private nint WindowMessage(nint hwnd, int message, nint wparam, nint lparam, ref bool handled)
     {
@@ -72,7 +85,7 @@ public partial class MainWindow : Window
     private Settings ReadSettings()
     {
         if (!int.TryParse(FrameRate.Text, out int fps) || fps < 5 || fps > 60) throw new ArgumentException("Frame rate must be between 5 and 60.");
-        return new() { Participant = Participant.Text.Trim(), Task = TaskTitle.Text.Trim(), Label = SessionTitle.Text.Trim(), Fps = fps, Minimize = MinimizeOption.IsChecked == true, Privacy = PrivacyOption.IsChecked == true, Browser = BrowserOption.IsChecked == true, Pupil = PupilOption.IsChecked == true, PupilRealtime = RealtimeOption.IsChecked == true, PupilAddress = PupilAddress.Text.Trim(), Light = LightTheme.IsChecked == true, DisplaySelection = DisplayChoice.SelectedItem is Display item ? item.Index : 0, ProjectRoot = projectRoot };
+        return new() { Participant = Participant.Text.Trim(), Task = TaskTitle.Text.Trim(), Label = SessionTitle.Text.Trim(), Fps = fps, Minimize = MinimizeOption.IsChecked == true, Privacy = PrivacyOption.IsChecked == true, Browser = BrowserOption.IsChecked == true, Pupil = PupilOption.IsChecked == true, PupilRealtime = RealtimeOption.IsChecked == true, PupilAddress = PupilAddress.Text.Trim(), Light = LightTheme.IsChecked == true, DisplaySelection = selectedDisplay, BrowserPort = browserPort, ProjectRoot = projectRoot };
     }
     private async void StartRecording(object sender, RoutedEventArgs e)
     {
@@ -80,6 +93,10 @@ public partial class MainWindow : Window
         busy = true; StartButton.IsEnabled = false;
         try
         {
+            if (!int.TryParse(BrowserPortInput.Text, out int requestedPort) || requestedPort < 1024 || requestedPort > 65535) throw new ArgumentException("Extension port must be 1024–65535.");
+            if (requestedPort != browserPort && extensionBridge != null) { await extensionBridge.DisposeAsync(); extensionBridge = null; }
+            browserPort = requestedPort;
+            if (extensionBridge == null) StartExtensionListener();
             var config = ReadSettings();
             if (string.IsNullOrWhiteSpace(config.Participant)) throw new ArgumentException("Enter a participant ID.");
             Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), config);
@@ -112,6 +129,10 @@ public partial class MainWindow : Window
     }
     private void Tick(object? sender, EventArgs e)
     {
+        if (!recording && RecordPage.Visibility == Visibility.Visible && DateTime.UtcNow >= nextDisplayPreview)
+        {
+            nextDisplayPreview = DateTime.UtcNow.AddSeconds(2); DrawDisplays();
+        }
         if (recording)
         {
             RecordingClock.Text = TimeSpan.FromSeconds(Math.Max(0, recorder.Elapsed - (recorder.Current?.TaskStart ?? 0))).ToString(@"hh\:mm\:ss");
@@ -125,10 +146,12 @@ public partial class MainWindow : Window
         if (selected == null) return;
         if (!seeking) { updatingSeek = true; Seek.Value = Video.Position.TotalSeconds; updatingSeek = false; }
         PositionLabel.Text = $"{Video.Position:mm\\:ss} / {TimeSpan.FromSeconds(Seek.Maximum):mm\\:ss}";
+        int totalFrames = (int)Math.Round(Seek.Maximum * Math.Max(1, selected.Fps));
+        FrameLabel.Text = $"Frame {Math.Clamp((int)(Video.Position.TotalSeconds * selected.Fps) + 1, 1, Math.Max(1, totalFrames))} / {totalFrames}";
         DrawOverlay(); if (PlaybackPage.Visibility == Visibility.Visible) DrawTimeline();
     }
-    private void ShowRecord(object sender, RoutedEventArgs e) { RecordPage.Visibility = Visibility.Visible; PlaybackPage.Visibility = Visibility.Collapsed; PageTitle.Text = "New Record"; Video.Pause(); playing = false; PlayButton.Content = "▶"; }
-    private void ShowPlayback(object sender, RoutedEventArgs e) { RecordPage.Visibility = Visibility.Collapsed; PlaybackPage.Visibility = Visibility.Visible; PageTitle.Text = "Playback"; }
+    private void ShowRecord(object sender, RoutedEventArgs e) { RefreshDisplays(); RecordPage.Visibility = Visibility.Visible; PlaybackPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PageTitle.Text = "New Record"; Video.Pause(); playing = false; PlayButton.Content = "▶"; }
+    private void ShowPlayback(object sender, RoutedEventArgs e) { RecordPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PlaybackPage.Visibility = Visibility.Visible; PageTitle.Text = "Playback"; }
     private async Task RefreshSessions(string? root = null)
     {
         root ??= System.IO.Path.Combine(projectRoot, "sessions");
@@ -145,7 +168,7 @@ public partial class MainWindow : Window
     }
     private async void SessionSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (SessionList.SelectedItem is not Session session) return;
+        if (SessionList.SelectedItem is not Session session) { if (!recording && PlaybackPage.Visibility == Visibility.Visible) ClearPlayback(); return; }
         int generation = ++loadGeneration;
         Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = []; commentStart = commentEnd = null; CommentRange.Text = "";
         EmptyPlayer.Visibility = Visibility.Collapsed; Status.Text = "Loading session…";
@@ -165,7 +188,8 @@ public partial class MainWindow : Window
     }
     private void UpdateMetrics()
     {
-        Metrics.Text = $"{TimeSpan.FromSeconds(selected?.Duration ?? 0):mm\\:ss} duration     {events.Count(x => x.Kind == "click"):N0} clicks     {events.Count(x => x.Kind == "key"):N0} keys     {events.Count(x => x.Kind == "scroll"):N0} scrolls     {notes.Count} comments";
+        var analysis = selected == null ? null : Analysis.Calculate(selected, events, notes.Count);
+        Metrics.Text = $"{TimeSpan.FromSeconds(selected?.Duration ?? 0):mm\\:ss} duration     {analysis?.Clicks ?? 0:N0} clicks     {analysis?.Keys ?? 0:N0} keys     {analysis?.Scrolls ?? 0:N0} scrolls     {analysis?.MouseDistance ?? 0:N0} px mouse travel     {notes.Count} comments";
     }
     private void MediaOpened(object sender, RoutedEventArgs e)
     {
@@ -329,7 +353,19 @@ public partial class MainWindow : Window
         PlaylistColumn.Width = new GridLength(fullscreen ? 0 : 260);
         ((Grid)PlaybackPage.Parent).Margin = fullscreen ? new Thickness(8) : previousMargin;
     }
-    private void OnKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Escape && fullscreen) ToggleFullscreen(this, new()); if (e.Key == Key.F11 && PlaybackPage.Visibility == Visibility.Visible) ToggleFullscreen(this, new()); }
+    private void OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && fullscreen) { ToggleFullscreen(this, new()); e.Handled = true; return; }
+        if (PlaybackPage.Visibility != Visibility.Visible || Keyboard.FocusedElement is TextBox) return;
+        if (e.Key == Key.F11) ToggleFullscreen(this, new());
+        else if (e.Key == Key.Space) TogglePlay(this, new());
+        else if (e.Key == Key.Left && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) PreviousSession(this, new());
+        else if (e.Key == Key.Right && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) NextSession(this, new());
+        else if (e.Key == Key.Left) BackFrame(this, new());
+        else if (e.Key == Key.Right) ForwardFrame(this, new());
+        else return;
+        e.Handled = true;
+    }
     private void ThemeChanged(object sender, RoutedEventArgs e)
     {
         bool light = LightTheme.IsChecked == true;
@@ -348,7 +384,7 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFolderDialog { Title = "Open Atlas project", InitialDirectory = projectRoot };
         if (dialog.ShowDialog() != true) return;
-        projectRoot = dialog.FolderName; sessions.Clear(); selected = null; Video.Close();
+        projectRoot = dialog.FolderName; sessions.Clear(); ClearPlayback();
         Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), ReadSettings());
         await RefreshSessions(projectRoot); Status.Text = $"Project opened · {sessions.Count} sessions";
     }
@@ -413,6 +449,6 @@ public partial class MainWindow : Window
         if (busy) { Status.Text = "Wait for the current recording operation to finish."; return; }
         await FinishRecording();
         try { Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), ReadSettings()); } catch (Exception) { }
-        timer.Stop(); Video.Close(); NativeInput.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); closing = true; Close();
+        timer.Stop(); if (extensionBridge != null) await extensionBridge.DisposeAsync(); Video.Close(); NativeInput.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); closing = true; Close();
     }
 }
