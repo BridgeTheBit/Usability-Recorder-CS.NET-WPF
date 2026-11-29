@@ -73,9 +73,9 @@ public partial class MainWindow : Window
         try
         {
             availableUpdate = await AppUpdater.Latest();
-            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.0 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
+            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.1 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
         }
-        catch (Exception) { VersionLabel.Text = "Version 1.2.0"; }
+        catch (Exception) { VersionLabel.Text = "Version 1.2.1"; }
     }
     private nint WindowMessage(nint hwnd, int message, nint wparam, nint lparam, ref bool handled)
     {
@@ -150,8 +150,8 @@ public partial class MainWindow : Window
         FrameLabel.Text = $"Frame {Math.Clamp((int)(Video.Position.TotalSeconds * selected.Fps) + 1, 1, Math.Max(1, totalFrames))} / {totalFrames}";
         DrawOverlay(); if (PlaybackPage.Visibility == Visibility.Visible) DrawTimeline();
     }
-    private void ShowRecord(object sender, RoutedEventArgs e) { RefreshDisplays(); RecordPage.Visibility = Visibility.Visible; PlaybackPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PageTitle.Text = "New Record"; Video.Pause(); playing = false; PlayButton.Content = "▶"; }
-    private void ShowPlayback(object sender, RoutedEventArgs e) { RecordPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PlaybackPage.Visibility = Visibility.Visible; PageTitle.Text = "Playback"; }
+    private void ShowRecord(object sender, RoutedEventArgs e) { if (!recording) Status.Text = ""; RefreshDisplays(); RecordPage.Visibility = Visibility.Visible; PlaybackPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PageTitle.Text = "New Record"; Video.Pause(); playing = false; PlayButton.Content = "▶"; }
+    private void ShowPlayback(object sender, RoutedEventArgs e) { if (!recording) Status.Text = ""; RecordPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PlaybackPage.Visibility = Visibility.Visible; PageTitle.Text = "Playback"; }
     private async Task RefreshSessions(string? root = null)
     {
         root ??= System.IO.Path.Combine(projectRoot, "sessions");
@@ -189,7 +189,7 @@ public partial class MainWindow : Window
     private void UpdateMetrics()
     {
         var analysis = selected == null ? null : Analysis.Calculate(selected, events, notes.Count);
-        Metrics.Text = $"{TimeSpan.FromSeconds(selected?.Duration ?? 0):mm\\:ss} duration     {analysis?.Clicks ?? 0:N0} clicks     {analysis?.Keys ?? 0:N0} keys     {analysis?.Scrolls ?? 0:N0} scrolls     {analysis?.MouseDistance ?? 0:N0} px mouse travel     {notes.Count} comments";
+        Metrics.Text = $"{TimeSpan.FromSeconds(selected?.Duration ?? 0):mm\\:ss} duration     {analysis?.Clicks ?? 0:N0} clicks     {analysis?.Keys ?? 0:N0} keys     {analysis?.Scrolls ?? 0:N0} scrolls     Mouse distance (px): {analysis?.MouseDistance ?? 0:N0}     {notes.Count} comments";
     }
     private void MediaOpened(object sender, RoutedEventArgs e)
     {
@@ -437,10 +437,33 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true) return;
         var session = selected; var snapshot = events.ToArray();
         if (System.IO.Path.GetFullPath(dialog.FileName).Equals(System.IO.Path.GetFullPath(System.IO.Path.Combine(session.Folder, "screen_recording.mp4")), StringComparison.OrdinalIgnoreCase)) { Status.Text = "Choose a separate output file."; return; }
-        ((Button)sender).IsEnabled = false;
-        try { Status.Text = "Exporting video…"; await VideoExport.Export(session, snapshot, dialog.FileName); Status.Text = "Video exported"; }
+        ExportVideoButton.IsEnabled = false;
+        VideoExportProgress.Visibility = Visibility.Visible;
+        VideoExportProgressBar.Value = 0; VideoExportProgressText.Text = "Preparing export · 0%";
+        try
+        {
+            Status.Text = "Exporting video…";
+            var progress = new Progress<double>(value =>
+            {
+                VideoExportProgressBar.Value = value;
+                VideoExportProgressText.Text = $"Exporting video · {value:0}%";
+            });
+            await VideoExport.Export(session, snapshot, dialog.FileName, progress);
+            VideoExportProgressBar.Value = 100;
+            VideoExportProgressText.Text = "Video exported · 100%";
+            Status.Text = "Video exported";
+        }
         catch (Exception ex) { Report(ex); }
-        finally { ((Button)sender).IsEnabled = true; }
+        finally
+        {
+            ExportVideoButton.IsEnabled = true;
+            _ = HideExportProgressLater();
+        }
+    }
+    private async Task HideExportProgressLater()
+    {
+        await Task.Delay(4000);
+        VideoExportProgress.Visibility = Visibility.Collapsed;
     }
     private void Report(Exception error) { Status.Text = error.Message; MessageBox.Show(this, error.Message, "Atlas", MessageBoxButton.OK, MessageBoxImage.Warning); }
     private async void OnClosing(object? sender, CancelEventArgs e)

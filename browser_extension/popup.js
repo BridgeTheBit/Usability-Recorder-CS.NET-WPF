@@ -11,6 +11,7 @@
 const dot          = document.getElementById("dot");
 const statusText   = document.getElementById("status-text");
 const portDisplay  = document.getElementById("port-display");
+const hostDisplay  = document.getElementById("host-display");
 const hostInput    = document.getElementById("host-input");
 const portInput    = document.getElementById("port-input");
 const setPortBtn   = document.getElementById("set-port-btn");
@@ -26,23 +27,23 @@ const recentTime   = document.getElementById("recent-time");
 function refreshUI() {
   chrome.storage.local.get(
     ["ws_status", "ws_port", "ws_host", "visit_count", "unique_urls", "unique_domains",
-     "last_event", "is_recording", "connected_tabs"],
+     "last_event", "is_recording", "active_tabs"],
     (data) => {
       // Connection status
       const status     = data.ws_status    || "disconnected";
       const recording  = data.is_recording || false;
-      const tabCount   = data.connected_tabs || 0;
+      const tabCount   = data.active_tabs || 0;
 
       // Determine display state
       // In new architecture: content.js writes ws_status per-tab.
       // "recording" is stored when recording starts.
       let displayStatus, displayColor, dotClass;
 
-      if (recording) {
+      if (recording && status === "recording") {
         displayStatus = `🔴 Recording`;
         displayColor  = "#c62828";
         dotClass      = "dot recording";
-      } else if (status === "connected" || status === "recording" || tabCount > 0) {
+      } else if (status === "connected" || status === "recording") {
         displayStatus = tabCount > 1
           ? `🟢 Connected (${tabCount} tabs)`
           : "🟢 Connected";
@@ -65,6 +66,7 @@ function refreshUI() {
       // Port
       const port = data.ws_port || 9877;
       portDisplay.textContent = port;
+      hostDisplay.textContent = data.ws_host || "127.0.0.1";
       if (document.activeElement !== portInput) portInput.value = port;
       if (document.activeElement !== hostInput) hostInput.value = data.ws_host || "127.0.0.1";
 

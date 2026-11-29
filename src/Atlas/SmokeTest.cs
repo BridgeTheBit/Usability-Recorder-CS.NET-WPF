@@ -23,6 +23,8 @@ public partial class MainWindow
             var message = new byte[1024];
             var response = await browser.ReceiveAsync(new ArraySegment<byte>(message), CancellationToken.None);
             if (!Encoding.UTF8.GetString(message, 0, response.Count).Contains("start_recording")) throw new InvalidOperationException("Browser recording command missing.");
+            await Task.Delay(100);
+            if (ExtensionBadge.Text != "Extension: connected") throw new InvalidOperationException("Extension connection indicator was not updated.");
             await browser.SendAsync(Encoding.UTF8.GetBytes("{\"event\":\"page_visit\",\"url\":\"https://example.com\"}"), WebSocketMessageType.Text, true, CancellationToken.None);
             await Task.Delay(1200);
             var session = recorder.Current!;
@@ -43,9 +45,20 @@ public partial class MainWindow
             ToggleFullscreen(this, new());
             if (Insights.Visibility != Visibility.Collapsed || PlaylistPanel.Visibility != Visibility.Collapsed || MediaArea.Visibility != Visibility.Visible) throw new InvalidOperationException("Fullscreen layout regression.");
             await Task.Delay(100); CaptureScreenshot("smoke-fullscreen.png"); ToggleFullscreen(this, new());
-            await VideoExport.Export(session, data.ToArray(), Path.Combine(session.Folder, "clicks.mp4"));
+            double exportProgress = 0;
+            await VideoExport.Export(session, data.ToArray(), Path.Combine(session.Folder, "clicks.mp4"),
+                new Progress<double>(value => exportProgress = Math.Max(exportProgress, value)));
+            await Task.Delay(100);
+            if (exportProgress < 99) throw new InvalidOperationException("Video export progress was not reported.");
             SessionFiles.ExportCsv(Path.Combine(session.Folder, "export.csv"), data);
-            Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "dark and light themes", "media-only fullscreen", "click video export", "CSV export", "browser WebSocket protocol", "mouse heatmap and path rendering" } });
+            ShowAnalysis(this, new());
+            for (int i = 0; i < 40 && AnalysisTable.ItemsSource == null; i++) await Task.Delay(100);
+            if (AnalysisPage.Visibility != Visibility.Visible || AnalysisTable.ItemsSource is not SessionAnalysis[] rows || rows.Length == 0)
+                throw new InvalidOperationException("Full Analysis table did not populate.");
+            CaptureScreenshot("smoke-analysis.png");
+            ShowPlayback(this, new());
+            if (Status.Text == "Video exported") throw new InvalidOperationException("Export status leaked to another page.");
+            Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "dark and light themes", "media-only fullscreen", "click video export with progress", "CSV export", "browser WebSocket protocol and connection indicator", "mouse heatmap and path rendering", "Full Analysis table" } });
             closing = true; Application.Current.Shutdown(0);
         }
         catch (Exception e)

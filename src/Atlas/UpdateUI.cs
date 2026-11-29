@@ -14,8 +14,8 @@ public partial class MainWindow
             {
                 UpdateButton.Content = "Checking…";
                 availableUpdate = await AppUpdater.Latest();
-                if (availableUpdate == null) { VersionLabel.Text = "Version 1.2.0 · up to date"; UpdateButton.Content = "Check updates"; return; }
-                VersionLabel.Text = $"Version 1.2.0 · {availableUpdate.Version} available";
+                if (availableUpdate == null) { VersionLabel.Text = "Version 1.2.1 · up to date"; UpdateButton.Content = "Check updates"; return; }
+                VersionLabel.Text = $"Version 1.2.1 · {availableUpdate.Version} available";
                 UpdateButton.Content = "Download and update";
                 return;
             }

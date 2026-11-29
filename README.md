@@ -1,8 +1,8 @@
 # Atlas for Windows
 
-Native C# / .NET 10 / WPF usability recorder. Version 1.2.0.
+Native C# / .NET 10 / WPF usability recorder. Version 1.2.1.
 
-Download `AtlasSetup-1.2.0-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
+Download `AtlasSetup-1.2.1-windows-x64.exe` from this repository's Releases page. The per-user installer includes .NET and FFmpeg. Windows 10/11 x64 is required. Recordings and settings are stored in the application's `data` directory. The installer uses a separate Atlas-WPF directory and application identity.
 
 ## Recording
 
@@ -32,7 +32,7 @@ dotnet publish src/Atlas/Atlas.csproj -c Release -r win-x64 --self-contained tru
 
 Place an FFmpeg build providing gdigrab, libx264 and libass at `dist/app/ffmpeg/ffmpeg.exe`. Copy `browser_extension` into `dist/app`. Build `packaging/Atlas.iss` with Inno Setup 6.
 
-GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.2.0 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
+GitHub Actions builds the self-contained Windows application, bundles FFmpeg, runs capture/playback/export and layout smoke checks, compiles the installer, and publishes v1.2.1 with SHA-256 checksums. Validation screenshots and logs are saved as workflow artifacts. The build uses ordinary files with ReadyToRun compilation to avoid single-file extraction at startup. Optional devices are contacted only when requested.
 
 The installer is unsigned. Frame stepping uses time-based MediaElement seeking, whose exact displayed frame depends on the Windows decoder. Recording is screen-only. Synchronization is software-based and should be validated for the timing tolerance of the intended study.
 
@@ -41,3 +41,6 @@ Session diagnostics in session.log.jsonl include UTC timestamps, capture codec, 
 
 ## 1.2.0 update and analysis
 The navigation area checks GitHub Releases for a newer version. Download progress is displayed before a checksum-verified portable archive is applied after Atlas exits. The local data folder remains in place. Full Analysis includes cursor travel in pixels based on motion samples, click and scroll counts, browser/window events, and comments. The extension listens on loopback while Atlas runs; set matching ports in the application and Chrome extension popup. Display previews refresh when opening New Record.
+
+## Changes in 1.2.1
+Full Analysis is now a separate page and populates a session table, including when a damaged session is present. The compact update action sits below the appearance setting. A persistent sidebar indicator shows the extension connection; the extension popup layout accommodates its address and port fields. Playback video export shows encoding progress, and its status clears on navigation. Mouse travel is labeled Mouse distance (px).

@@ -6,7 +6,7 @@ using Atlas.Models;
 namespace Atlas.Services;
 public static class VideoExport
 {
-    public static async Task Export(Session session, RecordedEvent[] events, string output)
+    public static async Task Export(Session session, RecordedEvent[] events, string output, IProgress<double>? progress = null)
     {
         if (session.Width <= 0 || session.Height <= 0) throw new InvalidOperationException("Capture dimensions are required for click export.");
         string work = Path.Combine(Path.GetTempPath(), "atlas-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(work);
@@ -24,11 +24,22 @@ public static class VideoExport
             }
             await File.WriteAllTextAsync(Path.Combine(work, "clicks.ass"), ass.ToString());
             var info = new ProcessStartInfo(Recorder.FFmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, WorkingDirectory = work };
-            foreach (string arg in new[] { "-y", "-i", Path.Combine(session.Folder, "screen_recording.mp4"), "-vf", "ass=clicks.ass", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "copy", "-movflags", "+faststart", temporary }) info.ArgumentList.Add(arg);
+            foreach (string arg in new[] { "-y", "-nostats", "-progress", "pipe:2", "-i", Path.Combine(session.Folder, "screen_recording.mp4"), "-vf", "ass=clicks.ass", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "copy", "-movflags", "+faststart", temporary }) info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new IOException("Cannot start FFmpeg.");
-            var log = process.StandardError.ReadToEndAsync(); await process.WaitForExitAsync();
-            if (process.ExitCode != 0) throw new IOException("Video export failed: " + (await log)[^Math.Min(1000, (await log).Length)..]);
+            var log = new StringBuilder();
+            string? line;
+            while ((line = await process.StandardError.ReadLineAsync()) != null)
+            {
+                if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
+                    long.TryParse(line.AsSpan("out_time_us=".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out long microseconds))
+                    progress?.Report(Math.Clamp(100.0 * microseconds / 1_000_000 / Math.Max(.001, session.Duration), 0, 99));
+                else if (line == "progress=end") progress?.Report(100);
+                else if (log.Length < 16_000) log.AppendLine(line);
+            }
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new IOException("Video export failed: " + log.ToString()[^Math.Min(1000, log.Length)..]);
             File.Move(temporary, output, true);
+            progress?.Report(100);
         }
         finally { Directory.Delete(work, true); if (File.Exists(temporary)) File.Delete(temporary); }
     }

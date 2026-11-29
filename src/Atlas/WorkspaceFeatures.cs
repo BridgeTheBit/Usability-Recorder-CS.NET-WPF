@@ -6,20 +6,29 @@ using Atlas.Services;
 namespace Atlas;
 public partial class MainWindow
 {
+    private void RefreshExtensionState(bool listening = true)
+    {
+        connectedExtensionClients = extensionBridge?.Connections ?? 0;
+        ExtensionEndpoint.Text = $"127.0.0.1:{browserPort}";
+        ExtensionBadge.Text = !listening ? "Extension: unavailable" : connectedExtensionClients > 0 ? "Extension: connected" : "Extension: waiting";
+        ExtensionIndicator.Fill = !listening ? Brushes.IndianRed : connectedExtensionClients > 0 ? Brushes.MediumSeaGreen : Brushes.Orange;
+        ExtensionStatus.Text = !listening ? "Extension listener unavailable" : connectedExtensionClients > 0
+            ? $"Extension connected · {connectedExtensionClients} client(s)"
+            : $"Listening on 127.0.0.1:{browserPort} · waiting for Chrome";
+    }
     private void StartExtensionListener()
     {
         try
         {
             extensionBridge = new BrowserBridge(recorder.Emit, () => recorder.Elapsed, state => Dispatcher.BeginInvoke(() =>
             {
-                connectedExtensionClients = extensionBridge?.Connections ?? 0;
-                ExtensionStatus.Text = connectedExtensionClients == 0 ? $"Extension listening on 127.0.0.1:{browserPort} · waiting for Chrome" : $"Extension connected · {connectedExtensionClients} client(s)";
+                RefreshExtensionState();
                 recorder.Log("browser", state);
             }), browserPort);
             extensionBridge.Start(); recorder.AttachBrowser(extensionBridge);
-            ExtensionStatus.Text = $"Extension listening on 127.0.0.1:{browserPort} · waiting for Chrome";
+            RefreshExtensionState();
         }
-        catch (Exception e) { extensionBridge = null; ExtensionStatus.Text = "Extension unavailable · " + e.Message; }
+        catch (Exception e) { extensionBridge = null; RefreshExtensionState(false); ExtensionStatus.Text += " · " + e.Message; }
     }
     private async void ChangeBrowserPort(object sender, RoutedEventArgs e)
     {
@@ -52,13 +61,20 @@ public partial class MainWindow
     }
     private async void ShowAnalysis(object sender, RoutedEventArgs e)
     {
+        Status.Text = "";
         RecordPage.Visibility = PlaybackPage.Visibility = Visibility.Collapsed;
         AnalysisPage.Visibility = Visibility.Visible; PageTitle.Text = "Full Analysis";
         var snapshot = sessions.ToArray();
         try
         {
-            var rows = await Task.Run(() => snapshot.Select(s => Analysis.Calculate(s, SessionFiles.ReadEvents(s), SessionFiles.ReadNotes(s).Count)).ToArray());
+            var rows = await Task.Run(() => snapshot.Select(s =>
+            {
+                try { return Analysis.Calculate(s, SessionFiles.ReadEvents(s), SessionFiles.ReadNotes(s).Count); }
+                catch (Exception) { return Analysis.Calculate(s, [], 0); }
+            }).ToArray());
+            if (AnalysisPage.Visibility != Visibility.Visible) return;
             AnalysisTable.ItemsSource = rows;
+            if (rows.Length == 0) Status.Text = "No sessions in this project. Open a project or record a session.";
         }
         catch (Exception ex) { Report(ex); }
     }
