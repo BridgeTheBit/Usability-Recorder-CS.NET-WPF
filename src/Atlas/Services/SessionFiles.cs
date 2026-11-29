@@ -29,7 +29,7 @@ public static class SessionFiles
         var root = doc.RootElement;
         string Text(string key) => root.TryGetProperty(key, out var p) ? p.ToString() : "";
         double Number(string key) => root.TryGetProperty(key, out var p) && p.TryGetDouble(out double d) ? d : 0;
-        var session = new Session { Id = Path.GetFileName(folder), Participant = Text("participant_id"), Task = Text("task_label"), Folder = folder, Duration = Number("task_duration_seconds"), VideoOffset = Number("screen_first_frame_timestamp_s"), Status = "Imported" };
+        var session = new Session { Id = Path.GetFileName(folder), Participant = Text("participant_id"), Task = Text("task_label"), Label = Text("session_label"), Folder = folder, Duration = Number("task_duration_seconds"), VideoOffset = Number("screen_first_frame_timestamp_s"), TaskStart = Number("task_start_timestamp_s"), TaskEnd = Number("task_end_timestamp_s"), Status = "Imported" };
         if (DateTime.TryParse(Text("session_start_wall_clock"), out var date)) session.Started = date;
         if (root.TryGetProperty("capture_geometry", out var geometry))
         {
@@ -49,7 +49,7 @@ public static class SessionFiles
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 var item = JsonSerializer.Deserialize<RecordedEvent>(line, Storage.Json);
-                if (item != null && item.Time >= session.VideoOffset) result.Add(item with { Time = item.Time - session.VideoOffset, Detail = item.Kind == "key" ? "" : item.Detail });
+                if (item != null && item.Time >= session.VideoOffset) result.Add(item with { Time = item.Time - session.VideoOffset, Detail = item.Kind is "key" or "key_release" ? "" : item.Detail });
             }
         }
         else if (File.Exists(Path.Combine(session.Folder, "events.csv")))
@@ -68,7 +68,28 @@ public static class SessionFiles
                 if (kind != "") result.Add(new(time - session.VideoOffset, kind, Number("x"), Number("y"), kind == "click" ? button : ""));
             }
         }
+        foreach (var (name, kind) in new[] { ("window_switches.csv", "window"), ("web_page_visits.csv", "browser") })
+        {
+            string extraPath = Path.Combine(session.Folder, name);
+            if (!File.Exists(extraPath)) continue;
+            using var csv = Parser(extraPath); var headers = csv.ReadFields() ?? [];
+            while (!csv.EndOfData)
+            {
+                var row = csv.ReadFields();
+                if (row == null || row.Length == 0 || !double.TryParse(row[0], CultureInfo.InvariantCulture, out double time) || time < session.VideoOffset) continue;
+                result.Add(new(time - session.VideoOffset, kind, Detail: JsonSerializer.Serialize(headers.Zip(row).ToDictionary(x => x.First, x => x.Second))));
+            }
+        }
         result.Sort((a, b) => a.Time.CompareTo(b.Time)); return result;
+    }
+    public static List<RecordedEvent> ReadNotes(Session session)
+    {
+        var saved = Storage.ReadJson<List<RecordedEvent>>(Path.Combine(session.Folder, "atlas-comments.json"));
+        if (saved != null) return saved;
+        string path = Path.Combine(session.Folder, "review_notes.json");
+        if (!File.Exists(path)) return [];
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.EnumerateArray().Select(n => new RecordedEvent(n.GetProperty("start").GetDouble(), "comment", Detail: n.GetProperty("text").GetString() ?? "", Duration: Math.Max(0, n.GetProperty("end").GetDouble() - n.GetProperty("start").GetDouble()))).OrderBy(x => x.Time).ToList();
     }
     private static TextFieldParser Parser(string path)
     {
@@ -96,14 +117,14 @@ public static class SessionFiles
     public static void ExportCsv(string path, IEnumerable<RecordedEvent> events)
     {
         using var output = new StreamWriter(path, false, new UTF8Encoding(true)); output.WriteLine("time_s,event_type,x,y,detail");
-        foreach (var item in events.OrderBy(x => x.Time)) output.WriteLine(FormattableString.Invariant($"{item.Time:F6},{Quote(item.Kind)},{item.X},{item.Y},{Quote(item.Kind == "key" ? "" : item.Detail)}"));
+        foreach (var item in events.OrderBy(x => x.Time)) output.WriteLine(FormattableString.Invariant($"{item.Time:F6},{Quote(item.Kind)},{item.X},{item.Y},{Quote(item.Kind is "key" or "key_release" ? "" : item.Detail)}"));
     }
     public static void ExportAnalysis(string path, IEnumerable<Session> sessions)
     {
         using var output = new StreamWriter(path, false, new UTF8Encoding(true)); output.WriteLine("session,participant,task,duration_s,clicks,keys,scrolls,status");
         foreach (var session in sessions)
         {
-            var events = ReadEvents(session);
+            var events = ReadEvents(session).Where(x => session.TaskEnd <= session.TaskStart || (x.Time + session.VideoOffset >= session.TaskStart && x.Time + session.VideoOffset <= session.TaskEnd)).ToList();
             output.WriteLine(FormattableString.Invariant($"{Quote(session.Id)},{Quote(session.Participant)},{Quote(session.Task)},{session.Duration:F3},{events.Count(x => x.Kind == "click")},{events.Count(x => x.Kind == "key")},{events.Count(x => x.Kind == "scroll")},{Quote(session.Status)}"));
         }
     }

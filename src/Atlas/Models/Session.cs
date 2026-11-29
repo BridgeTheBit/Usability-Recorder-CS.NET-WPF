@@ -1,12 +1,13 @@
 using System.IO;
 using System.Text.Json;
 namespace Atlas.Models;
-public record RecordedEvent(double Time, string Kind, double X = 0, double Y = 0, string Detail = "");
+public record RecordedEvent(double Time, string Kind, double X = 0, double Y = 0, string Detail = "", double Duration = 0);
 public sealed class Session
 {
     public string Id { get; set; } = "";
     public string Participant { get; set; } = "";
     public string Task { get; set; } = "";
+    public string Label { get; set; } = "";
     public DateTime Started { get; set; } = DateTime.Now;
     public double Duration { get; set; }
     public double TaskStart { get; set; }
@@ -21,7 +22,7 @@ public sealed class Session
     public string? Error { get; set; }
     public double? PupilClockOffset { get; set; }
     public string Folder { get; set; } = "";
-    public string DisplayTitle => string.IsNullOrWhiteSpace(Task) ? Id : Task;
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Label) ? Label : string.IsNullOrWhiteSpace(Task) ? Id : Task;
     public string Subtitle => $"{Participant}  ·  {Started:MMM dd, yyyy}  ·  {TimeSpan.FromSeconds(Duration):mm\\:ss}";
     public void Save() => Storage.WriteJson(Path.Combine(Folder, "session.json"), this);
 }
@@ -29,6 +30,7 @@ public sealed class Settings
 {
     public string Participant { get; set; } = "";
     public string Task { get; set; } = "";
+    public string Label { get; set; } = "";
     public bool Minimize { get; set; } = true;
     public bool Privacy { get; set; } = true;
     public bool Light { get; set; }

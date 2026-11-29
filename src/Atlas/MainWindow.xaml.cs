@@ -11,6 +11,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using System.Windows.Media.Imaging;
 using Atlas.Models;
 using Atlas.Services;
 using Microsoft.Win32;
@@ -28,17 +29,20 @@ public partial class MainWindow : Window
     private WindowState previousState;
     private Thickness previousMargin;
     private int loadGeneration;
+    private string heatKey = "";
+    private BitmapSource? heatBitmap;
     private string lastWindow = "";
     private double lastWindowCheck;
     private readonly double[] speeds = [0.5, 1, 1.5, 2];
     private int speedIndex = 1;
+    private double? commentStart, commentEnd;
     public MainWindow()
     {
         InitializeComponent();
         try
         {
             var config = Storage.ReadJson<Settings>(System.IO.Path.Combine(Storage.Root, "settings.json")) ?? new();
-            Participant.Text = config.Participant; TaskTitle.Text = config.Task; FrameRate.Text = config.Fps.ToString();
+            Participant.Text = config.Participant; TaskTitle.Text = config.Task; SessionTitle.Text = config.Label; FrameRate.Text = config.Fps.ToString();
             MinimizeOption.IsChecked = config.Minimize; PrivacyOption.IsChecked = config.Privacy;
             BrowserOption.IsChecked = config.Browser; PupilOption.IsChecked = config.Pupil; PupilAddress.Text = config.PupilAddress; RealtimeOption.IsChecked = config.PupilRealtime; LightTheme.IsChecked = config.Light;
         }
@@ -61,7 +65,7 @@ public partial class MainWindow : Window
     private Settings ReadSettings()
     {
         if (!int.TryParse(FrameRate.Text, out int fps) || fps < 5 || fps > 60) throw new ArgumentException("Frame rate must be between 5 and 60.");
-        return new() { Participant = Participant.Text.Trim(), Task = TaskTitle.Text.Trim(), Fps = fps, Minimize = MinimizeOption.IsChecked == true, Privacy = PrivacyOption.IsChecked == true, Browser = BrowserOption.IsChecked == true, Pupil = PupilOption.IsChecked == true, PupilRealtime = RealtimeOption.IsChecked == true, PupilAddress = PupilAddress.Text.Trim(), Light = LightTheme.IsChecked == true };
+        return new() { Participant = Participant.Text.Trim(), Task = TaskTitle.Text.Trim(), Label = SessionTitle.Text.Trim(), Fps = fps, Minimize = MinimizeOption.IsChecked == true, Privacy = PrivacyOption.IsChecked == true, Browser = BrowserOption.IsChecked == true, Pupil = PupilOption.IsChecked == true, PupilRealtime = RealtimeOption.IsChecked == true, PupilAddress = PupilAddress.Text.Trim(), Light = LightTheme.IsChecked == true };
     }
     private async void StartRecording(object sender, RoutedEventArgs e)
     {
@@ -133,14 +137,14 @@ public partial class MainWindow : Window
     {
         if (SessionList.SelectedItem is not Session session) return;
         int generation = ++loadGeneration;
-        Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = [];
+        Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = []; commentStart = commentEnd = null; CommentRange.Text = "";
         EmptyPlayer.Visibility = Visibility.Collapsed; Status.Text = "Loading session…";
         try
         {
             var loaded = await Task.Run(() => SessionFiles.ReadEvents(session));
             if (generation != loadGeneration) return;
             events = loaded;
-            notes = Storage.ReadJson<List<RecordedEvent>>(System.IO.Path.Combine(session.Folder, "atlas-comments.json")) ?? [];
+            notes = SessionFiles.ReadNotes(session);
             gaze = Storage.ReadJson<List<RecordedEvent>>(System.IO.Path.Combine(session.Folder, "atlas-gaze.json")) ?? [];
             Video.Source = new Uri(System.IO.Path.Combine(session.Folder, "screen_recording.mp4"));
             Video.Play(); Video.Pause(); Seek.Maximum = Math.Max(0.001, session.Duration);
@@ -191,29 +195,42 @@ public partial class MainWindow : Window
         var bounds = VideoBounds(); if (bounds.Scale <= 0) return;
         double now = Video.Position.TotalSeconds;
         Point Map(RecordedEvent value) => new(bounds.X + (value.X - selected.Left) * bounds.Scale, bounds.Y + (value.Y - selected.Top) * bounds.Scale);
-        if (HeatOption.IsChecked == true) DrawHeat(events.Where(x => x.Kind == "move" && x.Time <= now), Map);
-        if (GazeOption.IsChecked == true) DrawHeat(gaze.Where(x => x.Time <= now), Map);
+        if (HeatOption.IsChecked == true || GazeOption.IsChecked == true)
+        {
+            string key = $"{loadGeneration}/{Math.Floor(now)}/{VideoHost.ActualWidth}/{VideoHost.ActualHeight}/{HeatOption.IsChecked}/{GazeOption.IsChecked}/{gaze.Count}";
+            if (key != heatKey)
+            {
+                var heatCanvas = new Canvas { Width = VideoHost.ActualWidth, Height = VideoHost.ActualHeight };
+                if (HeatOption.IsChecked == true) DrawHeat(heatCanvas, WindowEvents(events, 0, now).Where(x => x.Kind == "move"), Map);
+                if (GazeOption.IsChecked == true) DrawHeat(heatCanvas, WindowEvents(gaze, 0, now), Map);
+                heatCanvas.Measure(new Size(heatCanvas.Width, heatCanvas.Height));
+                heatCanvas.Arrange(new Rect(0, 0, heatCanvas.Width, heatCanvas.Height));
+                var bitmap = new RenderTargetBitmap(Math.Max(1, (int)heatCanvas.Width), Math.Max(1, (int)heatCanvas.Height), 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(heatCanvas); bitmap.Freeze(); heatBitmap = bitmap; heatKey = key;
+            }
+            Overlay.Children.Add(new Image { Source = heatBitmap });
+        }
         if (PathOption.IsChecked == true)
         {
             var line = new Polyline { Stroke = Brushes.Turquoise, StrokeThickness = 2, Opacity = 0.8 };
-            foreach (var value in events.Where(x => x.Kind == "move" && x.Time >= now - 3 && x.Time <= now)) line.Points.Add(Map(value));
+            foreach (var value in WindowEvents(events, now - 3, now).Where(x => x.Kind == "move")) line.Points.Add(Map(value));
             Overlay.Children.Add(line);
         }
         if (ClicksOption.IsChecked == true)
-            foreach (var value in events.Where(x => x.Kind == "click" && x.Time <= now && x.Time > now - 0.7))
+            foreach (var value in WindowEvents(events, now - 0.7, now).Where(x => x.Kind == "click"))
             {
                 var point = Map(value);
                 var marker = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(value.Detail is "B" or "F" ? 5 : 16), Background = EventColor(value.Detail), Opacity = 1 - (now - value.Time) * 0.8, Child = new TextBlock { Text = value.Detail switch { "B" => "◀", "F" => "▶", _ => value.Detail }, Foreground = Brushes.Black, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
                 Canvas.SetLeft(marker, point.X - 16); Canvas.SetTop(marker, point.Y - 16); Overlay.Children.Add(marker);
             }
-        var comment = notes.LastOrDefault(x => x.Time <= now && x.Time + 3 > now);
+        var comment = notes.LastOrDefault(x => x.Time <= now && x.Time + Math.Max(3, x.Duration) > now);
         if (comment != null)
         {
             var label = new Border { Background = new SolidColorBrush(Color.FromArgb(220, 15, 25, 40)), CornerRadius = new CornerRadius(8), Padding = new Thickness(12), MaxWidth = Math.Max(100, Overlay.ActualWidth - 40), Child = new TextBlock { Text = comment.Detail, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap } };
             Canvas.SetLeft(label, 20); Canvas.SetTop(label, 20); Overlay.Children.Add(label);
         }
     }
-    private void DrawHeat(IEnumerable<RecordedEvent> source, Func<RecordedEvent, Point> map)
+    private void DrawHeat(Canvas target, IEnumerable<RecordedEvent> source, Func<RecordedEvent, Point> map)
     {
         var bins = source.GroupBy(x => ((int)(x.X / 35), (int)(x.Y / 35))).Select(g => (Value: g.First(), Count: g.Count())).ToArray();
         int max = bins.Length == 0 ? 1 : bins.Max(x => x.Count);
@@ -222,8 +239,18 @@ public partial class MainWindow : Window
             var point = map(bin.Value);
             var brush = new RadialGradientBrush(); brush.GradientStops.Add(new(Colors.Red, 0)); brush.GradientStops.Add(new(Colors.Yellow, 0.35)); brush.GradientStops.Add(new(Colors.LimeGreen, 0.6)); brush.GradientStops.Add(new(Colors.Transparent, 1));
             var dot = new Ellipse { Width = 65, Height = 65, Fill = brush, Opacity = 0.15 + 0.6 * bin.Count / max };
-            Canvas.SetLeft(dot, point.X - 32.5); Canvas.SetTop(dot, point.Y - 32.5); Overlay.Children.Add(dot);
+            Canvas.SetLeft(dot, point.X - 32.5); Canvas.SetTop(dot, point.Y - 32.5); target.Children.Add(dot);
         }
+    }
+    private static IEnumerable<RecordedEvent> WindowEvents(List<RecordedEvent> source, double start, double end)
+    {
+        int low = 0, high = source.Count;
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+            if (source[middle].Time < start) low = middle + 1; else high = middle;
+        }
+        for (int i = low; i < source.Count && source[i].Time <= end; i++) yield return source[i];
     }
     private void VideoSizeChanged(object sender, SizeChangedEventArgs e) => DrawOverlay();
     private void TimelineSizeChanged(object sender, SizeChangedEventArgs e) => DrawTimeline();
@@ -236,7 +263,7 @@ public partial class MainWindow : Window
         {
             var label = new TextBlock { Text = lanes[i].ToUpperInvariant(), FontSize = 9, Foreground = (Brush)FindResource("Muted") }; Canvas.SetTop(label, i * 20 + 2); Timeline.Children.Add(label);
             var line = new Line { X1 = 70, X2 = width + 70, Y1 = i * 20 + 9, Y2 = i * 20 + 9, Stroke = (Brush)FindResource("Line") }; Timeline.Children.Add(line);
-            foreach (var value in events.Concat(notes).Where(x => x.Kind == lanes[i]))
+            foreach (var value in events.Concat(notes).Where(x => x.Kind == lanes[i]).GroupBy(x => (int)(x.Time / Math.Max(0.001, Seek.Maximum) * width)).Select(group => group.First()))
             {
                 var dot = new Ellipse { Width = 4, Height = 6, Fill = EventColor(value.Kind == "click" ? value.Detail : i == 1 ? "R" : i == 2 ? "M" : i == 4 ? "B" : "F") };
                 Canvas.SetLeft(dot, 70 + Math.Clamp(value.Time / Math.Max(0.001, Seek.Maximum), 0, 1) * width); Canvas.SetTop(dot, i * 20 + 6); Timeline.Children.Add(dot);
@@ -247,7 +274,9 @@ public partial class MainWindow : Window
     private void AddComment(object sender, RoutedEventArgs e)
     {
         if (selected == null || string.IsNullOrWhiteSpace(CommentText.Text)) return;
-        try { notes.Add(new(Video.Position.TotalSeconds, "comment", Detail: CommentText.Text.Trim())); notes.Sort((a, b) => a.Time.CompareTo(b.Time)); Storage.WriteJson(System.IO.Path.Combine(selected.Folder, "atlas-comments.json"), notes); CommentText.Clear(); DrawTimeline(); UpdateMetrics(); }
+        try { double start = commentStart ?? Video.Position.TotalSeconds;
+            notes.Add(new(start, "comment", Detail: CommentText.Text.Trim(), Duration: Math.Max(0, (commentEnd ?? start) - start)));
+            commentStart = commentEnd = null; CommentRange.Text = ""; notes.Sort((a, b) => a.Time.CompareTo(b.Time)); Storage.WriteJson(System.IO.Path.Combine(selected.Folder, "atlas-comments.json"), notes); CommentText.Clear(); DrawTimeline(); UpdateMetrics(); }
         catch (Exception ex) { Report(ex); }
     }
     private void ToggleFullscreen(object sender, RoutedEventArgs e)

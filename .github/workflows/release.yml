@@ -76,5 +76,7 @@ jobs:
             gh release create v1.0.0 --target '${{ github.sha }}' --title 'Atlas WPF 1.0.0' --notes-file RELEASE_NOTES.md
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           }
+          gh api --method PATCH 'repos/${{ github.repository }}/git/refs/tags/v1.0.0' -f sha='${{ github.sha }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Release tag update failed' }
           gh release upload v1.0.0 dist/installer/*.exe dist/*.zip dist/SHA256SUMS.txt --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }

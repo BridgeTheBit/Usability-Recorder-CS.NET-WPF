@@ -17,6 +17,7 @@ public sealed class Recorder
     private Settings settings = new();
     private volatile bool accepting;
     private bool pupilStarted;
+    private bool processStarted;
     private readonly List<string> errors = new();
     private BrowserBridge? browser;
     public Session? Current { get; private set; }
@@ -30,13 +31,13 @@ public sealed class Recorder
         var bounds = NativeInput.Desktop();
         var safe = Regex.Replace(config.Participant.Trim(), "[^a-zA-Z0-9_-]", "_");
         string id = $"{safe}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}";
-        Current = new Session { Id = id, Participant = config.Participant, Task = config.Task, Folder = Path.Combine(Storage.Root, "sessions", id), Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Fps = config.Fps };
+        Current = new Session { Id = id, Participant = config.Participant, Task = config.Task, Label = config.Label, Folder = Path.Combine(Storage.Root, "sessions", id), Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Fps = config.Fps };
         Directory.CreateDirectory(Current.Folder); Current.Save();
         queue = Channel.CreateUnbounded<RecordedEvent>(new UnboundedChannelOptions { SingleReader = true });
         string eventsFile = Path.Combine(Current.Folder, "events.jsonl");
         writer = Task.Run(async () =>
         {
-            await using var stream = new StreamWriter(eventsFile);
+            await using var stream = new StreamWriter(eventsFile) { AutoFlush = true };
             await foreach (var value in queue.Reader.ReadAllAsync()) await stream.WriteLineAsync(JsonSerializer.Serialize(value));
         });
         clock.Restart();
@@ -69,7 +70,8 @@ public sealed class Recorder
         };
         try
         {
-            if (!process.Start()) throw new IOException("Cannot start screen capture.");
+            processStarted = process.Start();
+            if (!processStarted) throw new IOException("Cannot start screen capture.");
             process.BeginErrorReadLine();
             double offset = await ready.Task.WaitAsync(TimeSpan.FromSeconds(20));
             if (offset < -1 || offset > Elapsed + 1) throw new IOException("Screen capture returned an invalid timestamp.");
@@ -112,16 +114,16 @@ public sealed class Recorder
         {
             try
             {
-                if (!process.HasExited)
+                if (processStarted && !process.HasExited)
                 {
                     await process.StandardInput.WriteLineAsync("q"); await process.StandardInput.FlushAsync();
                     await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
                 }
-                process.WaitForExit();
-                if (process.ExitCode != 0) errors.Add("FFmpeg exit code " + process.ExitCode);
+                if (processStarted) process.WaitForExit();
+                if (processStarted && process.ExitCode != 0) errors.Add("FFmpeg exit code " + process.ExitCode);
             }
-            catch (Exception e) { errors.Add(e.Message); if (!process.HasExited) process.Kill(true); }
-            finally { process.Dispose(); process = null; captureLog?.Dispose(); captureLog = null; }
+            catch (Exception e) { errors.Add(e.Message); if (processStarted && !process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); } }
+            finally { process.Dispose(); process = null; processStarted = false; captureLog?.Dispose(); captureLog = null; }
         }
         queue?.Writer.TryComplete();
         if (writer != null) { try { await writer; } catch (Exception e) { errors.Add(e.Message); } writer = null; }
