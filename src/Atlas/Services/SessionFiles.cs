@@ -1,0 +1,110 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using Atlas.Models;
+using Microsoft.VisualBasic.FileIO;
+namespace Atlas.Services;
+public static class SessionFiles
+{
+    public static List<Session> Discover(string root)
+    {
+        if (!Directory.Exists(root)) return [];
+        var result = new List<Session>();
+        foreach (var folder in Directory.EnumerateDirectories(root).Prepend(root))
+        {
+            try
+            {
+                var session = Storage.ReadJson<Session>(Path.Combine(folder, "session.json"));
+                if (session == null && File.Exists(Path.Combine(folder, "session_metadata.json"))) session = ReadLegacy(folder);
+                if (session != null) { session.Folder = folder; result.Add(session); }
+            }
+            catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or FormatException) { }
+        }
+        return result;
+    }
+    private static Session ReadLegacy(string folder)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "session_metadata.json")));
+        var root = doc.RootElement;
+        string Text(string key) => root.TryGetProperty(key, out var p) ? p.ToString() : "";
+        double Number(string key) => root.TryGetProperty(key, out var p) && p.TryGetDouble(out double d) ? d : 0;
+        var session = new Session { Id = Path.GetFileName(folder), Participant = Text("participant_id"), Task = Text("task_label"), Folder = folder, Duration = Number("task_duration_seconds"), VideoOffset = Number("screen_first_frame_timestamp_s"), Status = "Imported" };
+        if (DateTime.TryParse(Text("session_start_wall_clock"), out var date)) session.Started = date;
+        if (root.TryGetProperty("capture_geometry", out var geometry))
+        {
+            int Dimension(string key) => geometry.TryGetProperty(key, out var p) && p.TryGetInt32(out var n) ? n : 0;
+            session.Left = Dimension("left"); session.Top = Dimension("top"); session.Width = Dimension("width"); session.Height = Dimension("height");
+        }
+        if (session.Width == 0) session.Error = "Legacy capture geometry is unavailable. Overlay coordinates may need calibration.";
+        return session;
+    }
+    public static List<RecordedEvent> ReadEvents(Session session)
+    {
+        var result = new List<RecordedEvent>();
+        string path = Path.Combine(session.Folder, "events.jsonl");
+        if (File.Exists(path))
+        {
+            foreach (var line in File.ReadLines(path))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var item = JsonSerializer.Deserialize<RecordedEvent>(line, Storage.Json);
+                if (item != null && item.Time >= session.VideoOffset) result.Add(item with { Time = item.Time - session.VideoOffset, Detail = item.Kind == "key" ? "" : item.Detail });
+            }
+        }
+        else if (File.Exists(Path.Combine(session.Folder, "events.csv")))
+        {
+            using var csv = Parser(Path.Combine(session.Folder, "events.csv")); csv.ReadFields();
+            while (!csv.EndOfData)
+            {
+                var row = csv.ReadFields(); if (row == null || row.Length < 3) continue;
+                if (!double.TryParse(row[0], CultureInfo.InvariantCulture, out double time) || time < session.VideoOffset) continue;
+                using var doc = JsonDocument.Parse(row[2]); var detail = doc.RootElement;
+                double Number(string key) => detail.TryGetProperty(key, out var v) && v.TryGetDouble(out double d) ? d : 0;
+                if (row[1] == "mouse_click" && detail.TryGetProperty("pressed", out var pressed) && !pressed.GetBoolean()) continue;
+                string kind = row[1] switch { "mouse_click" => "click", "mouse_move" => "move", "mouse_scroll" => "scroll", "key_press" => "key", _ => "" };
+                string button = detail.TryGetProperty("button", out var b) ? b.ToString().Replace("Button.", "") : "";
+                button = button switch { "left" => "L", "right" => "R", "middle" => "M", "x1" or "back" => "B", "x2" or "forward" => "F", _ => button };
+                if (kind != "") result.Add(new(time - session.VideoOffset, kind, Number("x"), Number("y"), kind == "click" ? button : ""));
+            }
+        }
+        result.Sort((a, b) => a.Time.CompareTo(b.Time)); return result;
+    }
+    private static TextFieldParser Parser(string path)
+    {
+        var parser = new TextFieldParser(path, Encoding.UTF8) { HasFieldsEnclosedInQuotes = true };
+        parser.SetDelimiters(","); return parser;
+    }
+    public static List<RecordedEvent> ReadGaze(string path, Session session)
+    {
+        using var csv = Parser(path);
+        var headers = csv.ReadFields() ?? [];
+        int ti = Array.IndexOf(headers, "time_s"), xi = Array.IndexOf(headers, "x_normalized"), yi = Array.IndexOf(headers, "y_normalized");
+        if (ti < 0 || xi < 0 || yi < 0) throw new FormatException("Expected CSV columns time_s,x_normalized,y_normalized. Time is seconds from video start; coordinates use a top-left origin.");
+        if (session.Width <= 0 || session.Height <= 0) throw new InvalidOperationException("Capture dimensions are required for gaze import.");
+        var result = new List<RecordedEvent>();
+        while (!csv.EndOfData)
+        {
+            var row = csv.ReadFields()!;
+            double t = double.Parse(row[ti], CultureInfo.InvariantCulture), x = double.Parse(row[xi], CultureInfo.InvariantCulture), y = double.Parse(row[yi], CultureInfo.InvariantCulture);
+            if (!double.IsFinite(t) || !double.IsFinite(x) || !double.IsFinite(y) || t < 0 || x < 0 || x > 1 || y < 0 || y > 1) throw new FormatException("Gaze coordinates must be between 0 and 1, with finite non-negative timestamps.");
+            result.Add(new(t, "gaze", session.Left + x * session.Width, session.Top + y * session.Height));
+        }
+        return result.OrderBy(x => x.Time).ToList();
+    }
+    private static string Quote(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+    public static void ExportCsv(string path, IEnumerable<RecordedEvent> events)
+    {
+        using var output = new StreamWriter(path, false, new UTF8Encoding(true)); output.WriteLine("time_s,event_type,x,y,detail");
+        foreach (var item in events.OrderBy(x => x.Time)) output.WriteLine(FormattableString.Invariant($"{item.Time:F6},{Quote(item.Kind)},{item.X},{item.Y},{Quote(item.Kind == "key" ? "" : item.Detail)}"));
+    }
+    public static void ExportAnalysis(string path, IEnumerable<Session> sessions)
+    {
+        using var output = new StreamWriter(path, false, new UTF8Encoding(true)); output.WriteLine("session,participant,task,duration_s,clicks,keys,scrolls,status");
+        foreach (var session in sessions)
+        {
+            var events = ReadEvents(session);
+            output.WriteLine(FormattableString.Invariant($"{Quote(session.Id)},{Quote(session.Participant)},{Quote(session.Task)},{session.Duration:F3},{events.Count(x => x.Kind == "click")},{events.Count(x => x.Kind == "key")},{events.Count(x => x.Kind == "scroll")},{Quote(session.Status)}"));
+        }
+    }
+}

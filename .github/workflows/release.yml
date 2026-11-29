@@ -1,0 +1,80 @@
+name: Build and release Windows application
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: atlas-windows-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build self-contained WPF application
+        run: dotnet publish src/Atlas/Atlas.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o dist/app
+      - name: Bundle FFmpeg and browser extension
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip ffmpeg-download
+          New-Item -ItemType Directory -Force dist/app/ffmpeg | Out-Null
+          Copy-Item (Get-ChildItem ffmpeg-download -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName dist/app/ffmpeg/ffmpeg.exe
+          Copy-Item (Get-ChildItem ffmpeg-download -Recurse -Filter LICENSE | Select-Object -First 1).FullName dist/app/ffmpeg/LICENSE.txt
+          Copy-Item browser_extension dist/app/browser_extension -Recurse
+          Copy-Item THIRD-PARTY.md dist/app/
+          & dist/app/ffmpeg/ffmpeg.exe -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg validation failed' }
+      - name: Run Windows smoke and regression checks
+        shell: pwsh
+        run: |
+          $process = Start-Process dist/app/Atlas.exe -ArgumentList '--smoke-test' -PassThru
+          if (-not $process.WaitForExit(90000)) { $process.Kill(); throw 'Application smoke test timed out' }
+          if ($process.ExitCode -ne 0) { throw "Application smoke test failed ($($process.ExitCode))" }
+          if (-not (Test-Path dist/app/smoke-result.json)) { throw 'Smoke test result missing' }
+          Get-Content dist/app/smoke-result.json
+      - name: Save validation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-validation
+          path: |
+            dist/app/smoke-*.json
+            dist/app/smoke-*.png
+            dist/app/data/sessions/**/capture.log
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build setup
+        shell: pwsh
+        run: |
+          Remove-Item dist/app/data -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item dist/app/smoke-* -Force -ErrorAction SilentlyContinue
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/Atlas.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          Compress-Archive dist/app/* dist/Atlas-1.0.0-windows-x64.zip
+          Get-FileHash dist/installer/*.exe,dist/*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Atlas-Windows-1.0.0
+          path: |
+            dist/installer/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+      - name: Publish first release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release view v1.0.0 --json tagName 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v1.0.0 --target '${{ github.sha }}' --title 'Atlas WPF 1.0.0' --notes-file RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          }
+          gh release upload v1.0.0 dist/installer/*.exe dist/*.zip dist/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
