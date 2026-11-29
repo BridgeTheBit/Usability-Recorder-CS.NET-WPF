@@ -78,6 +78,7 @@ public partial class MainWindow : Window
             Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), config);
             Status.Text = "Starting capture…";
             await recorder.Start(config);
+            lastWindowCheck = 0; lastWindow = "";
             recording = true; StopButton.IsEnabled = true; Status.Text = "Recording · Ctrl + Alt + F9 to stop";
             if (config.Minimize) WindowState = WindowState.Minimized;
         }
@@ -105,7 +106,7 @@ public partial class MainWindow : Window
     {
         if (recording)
         {
-            RecordingClock.Text = TimeSpan.FromSeconds(Math.Max(0, recorder.Elapsed - (recorder.Current?.VideoOffset ?? 0))).ToString(@"hh\:mm\:ss");
+            RecordingClock.Text = TimeSpan.FromSeconds(Math.Max(0, recorder.Elapsed - (recorder.Current?.TaskStart ?? 0))).ToString(@"hh\:mm\:ss");
             if (recorder.Elapsed - lastWindowCheck > 0.5)
             {
                 lastWindowCheck = recorder.Elapsed; string title = NativeInput.ForegroundTitle();

@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
@@ -14,10 +16,17 @@ public partial class MainWindow
         try
         {
             Participant.Text = "CI"; TaskTitle.Text = "Windows capture verification";
-            var config = new Settings { Participant = "CI", Task = TaskTitle.Text, Fps = 10, Privacy = true, Minimize = false };
+            var config = new Settings { Participant = "CI", Task = TaskTitle.Text, Fps = 10, Privacy = true, Minimize = false, Browser = true };
             await recorder.Start(config);
+            using var browser = new ClientWebSocket();
+            await browser.ConnectAsync(new Uri("ws://127.0.0.1:9877/"), CancellationToken.None);
+            var message = new byte[1024];
+            var response = await browser.ReceiveAsync(new ArraySegment<byte>(message), CancellationToken.None);
+            if (!Encoding.UTF8.GetString(message, 0, response.Count).Contains("start_recording")) throw new InvalidOperationException("Browser recording command missing.");
+            await browser.SendAsync(Encoding.UTF8.GetBytes("{\"event\":\"page_visit\",\"url\":\"https://example.com\"}"), WebSocketMessageType.Text, true, CancellationToken.None);
             await Task.Delay(1200);
             var session = recorder.Current!;
+            recorder.Emit(new(recorder.Elapsed, "move", session.Left + 100, session.Top + 100));
             recorder.Emit(new(recorder.Elapsed, "click", session.Left + session.Width / 2.0, session.Top + session.Height / 2.0, "B"));
             await Task.Delay(1200); await recorder.Stop();
             if (session.Status != "Complete") throw new InvalidOperationException(session.Error);
@@ -28,6 +37,7 @@ public partial class MainWindow
             await RefreshSessions(); ShowPlayback(this, new()); SessionList.SelectedItem = sessions.First(x => x.Id == session.Id);
             await Task.Delay(2000);
             if (Video.NaturalVideoWidth == 0) throw new InvalidOperationException("WPF MediaElement could not decode captured video.");
+            HeatOption.IsChecked = true; PathOption.IsChecked = true;
             SeekTo(1.5); DrawOverlay(); CaptureScreenshot("smoke-dark.png");
             LightTheme.IsChecked = true; await Task.Delay(100); CaptureScreenshot("smoke-light.png");
             ToggleFullscreen(this, new());
@@ -35,7 +45,7 @@ public partial class MainWindow
             await Task.Delay(100); CaptureScreenshot("smoke-fullscreen.png"); ToggleFullscreen(this, new());
             await VideoExport.Export(session, data.ToArray(), Path.Combine(session.Folder, "clicks.mp4"));
             SessionFiles.ExportCsv(Path.Combine(session.Folder, "export.csv"), data);
-            Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "dark and light themes", "media-only fullscreen", "click video export", "CSV export" } });
+            Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "dark and light themes", "media-only fullscreen", "click video export", "CSV export", "browser WebSocket protocol", "mouse heatmap and path rendering" } });
             closing = true; Application.Current.Shutdown(0);
         }
         catch (Exception e)
