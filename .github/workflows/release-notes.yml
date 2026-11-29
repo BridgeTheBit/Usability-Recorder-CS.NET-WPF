@@ -1,0 +1,19 @@
+name: Update release notes
+on:
+  push:
+    branches: [main]
+    paths:
+      - RELEASE_NOTES.md
+      - .github/workflows/release-notes.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synchronize published release description
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit v1.0.0 --notes-file RELEASE_NOTES.md
