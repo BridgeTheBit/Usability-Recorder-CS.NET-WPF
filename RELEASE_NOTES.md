@@ -1,4 +1,4 @@
-Atlas WPF 1.2.2 (.NET 10)
+Atlas WPF 1.2.3 (.NET 10)
 
 - Compact Playback layout gives the video more space, with a narrower session list and streamlined review controls.
 - Analysis column headers now follow the active light or dark appearance.

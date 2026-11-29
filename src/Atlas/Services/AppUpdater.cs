@@ -11,11 +11,11 @@ public static class AppUpdater
     public static async Task<AvailableRelease?> Latest()
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Atlas-WPF-Updater/1.2.2");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Atlas-WPF-Updater/1.2.3");
         using var stream = await client.GetStreamAsync($"https://api.github.com/repos/{Repository}/releases/latest");
         using var json = await JsonDocument.ParseAsync(stream);
         string tag = json.RootElement.GetProperty("tag_name").GetString() ?? "";
-        if (!Version.TryParse(tag.TrimStart('v'), out var latest) || latest <= new Version(1, 2, 2)) return null;
+        if (!Version.TryParse(tag.TrimStart('v'), out var latest) || latest <= new Version(1, 2, 3)) return null;
         var asset = json.RootElement.GetProperty("assets").EnumerateArray().FirstOrDefault(x => x.GetProperty("name").GetString()?.EndsWith("-portable.zip", StringComparison.OrdinalIgnoreCase) == true);
         if (asset.ValueKind != JsonValueKind.Object) return null;
         string digest = asset.GetProperty("digest").GetString() ?? "";
@@ -28,7 +28,7 @@ public static class AppUpdater
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, "update.zip");
         using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Atlas-WPF-Updater/1.2.2");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Atlas-WPF-Updater/1.2.3");
         using var response = await client.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
         await using (var source = await response.Content.ReadAsStreamAsync())

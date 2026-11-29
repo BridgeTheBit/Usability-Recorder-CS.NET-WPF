@@ -73,9 +73,9 @@ public partial class MainWindow : Window
         try
         {
             availableUpdate = await AppUpdater.Latest();
-            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.2 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
+            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.3 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
         }
-        catch (Exception) { VersionLabel.Text = "Version 1.2.2"; }
+        catch (Exception) { VersionLabel.Text = "Version 1.2.3"; }
     }
     private nint WindowMessage(nint hwnd, int message, nint wparam, nint lparam, ref bool handled)
     {
