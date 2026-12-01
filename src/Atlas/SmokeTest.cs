@@ -38,7 +38,10 @@ public partial class MainWindow
             var ai = new AiWorkspace([session], session, (_, _) => { }) { Owner = this };
             ai.Show(); await Task.Delay(500);
             if (!ai.IsVisible || !ai.Title.Contains("AI Workspace")) throw new InvalidOperationException("AI preview window did not open.");
-            ai.Close();
+            void ScreenshotAi(string name) { ai.UpdateLayout(); var image = new RenderTargetBitmap((int)ai.ActualWidth, (int)ai.ActualHeight, 96, 96, PixelFormats.Pbgra32); image.Render(ai); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(image)); using var file = File.Create(Path.Combine(root, name)); png.Save(file); }
+            LightTheme.IsChecked = false; await Task.Delay(100); ScreenshotAi("smoke-ai-dark.png");
+            LightTheme.IsChecked = true; await Task.Delay(100); ScreenshotAi("smoke-ai-light.png");
+            LightTheme.IsChecked = false; ai.Close();
             if (new FileInfo(Path.Combine(session.Folder, "screen_recording.mp4")).Length < 1000) throw new InvalidOperationException("Capture output is empty.");
             await RefreshSessions(); ShowPlayback(this, new()); SessionList.SelectedItem = sessions.First(x => x.Id == session.Id);
             for (int i = 0; i < 40 && Video.NaturalVideoWidth == 0; i++) await Task.Delay(250);
