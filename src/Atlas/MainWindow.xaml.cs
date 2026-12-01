@@ -66,7 +66,7 @@ public partial class MainWindow : Window
         RefreshDisplays();
         StartExtensionListener();
         timer.Tick += Tick; timer.Start();
-        Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--smoke-test")) await SmokeTest(); else { await RefreshSessions(); _ = CheckForUpdates(); } };
+        Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--smoke-test")) await SmokeTest(); else { await RefreshSessions(); } };
     }
     private async Task CheckForUpdates()
     {

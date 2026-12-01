@@ -35,6 +35,10 @@ public partial class MainWindow
             if (session.Duration < 2 || session.Duration > 10) throw new InvalidOperationException("Recorded duration outside expected bounds.");
             var data = SessionFiles.ReadEvents(session);
             if (!data.Any(x => x.Kind == "click" && x.Detail == "B" && x.Time > 0)) throw new InvalidOperationException("Aligned mouse event missing.");
+            var ai = new AiWorkspace([session], session, (_, _) => { }) { Owner = this };
+            ai.Show(); await Task.Delay(500);
+            if (!ai.IsVisible || !ai.Title.Contains("AI Workspace")) throw new InvalidOperationException("AI preview window did not open.");
+            ai.Close();
             if (new FileInfo(Path.Combine(session.Folder, "screen_recording.mp4")).Length < 1000) throw new InvalidOperationException("Capture output is empty.");
             await RefreshSessions(); ShowPlayback(this, new()); SessionList.SelectedItem = sessions.First(x => x.Id == session.Id);
             for (int i = 0; i < 40 && Video.NaturalVideoWidth == 0; i++) await Task.Delay(250);
