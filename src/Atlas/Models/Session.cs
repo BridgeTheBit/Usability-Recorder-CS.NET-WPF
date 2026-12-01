@@ -29,6 +29,7 @@ public sealed class Session
     public string? Error { get; set; }
     public double? PupilClockOffset { get; set; }
     public string Folder { get; set; } = "";
+    public override string ToString() => DisplayTitle;
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Label) ? Label : string.IsNullOrWhiteSpace(Task) ? Id : Task;
     public string Subtitle => $"{Participant}  ·  {Started:MMM dd, yyyy}  ·  {TimeSpan.FromSeconds(Duration):mm\\:ss}";
     public void Save() => Storage.WriteJson(Path.Combine(Folder, "session.json"), this);

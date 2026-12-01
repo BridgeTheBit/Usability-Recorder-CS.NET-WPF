@@ -49,7 +49,7 @@ jobs:
         run: |
           Remove-Item dist/app/data -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item dist/app/smoke-* -Force -ErrorAction SilentlyContinue
-          Compress-Archive dist/app/* dist/Atlas-1.3.0-beta.2-windows-x64-portable.zip
+          Compress-Archive dist/app/* dist/Atlas-1.3.0-beta.3-windows-x64-portable.zip
           Get-FileHash dist/*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release view v1.3.0-beta.2 --json tagName 2>$null
+          gh release view v1.3.0-beta.3 --json tagName 2>$null
           if ($LASTEXITCODE -eq 0) { throw 'Preview tag already exists; choose a new beta version.' }
-          gh release create v1.3.0-beta.2 dist/*.zip dist/SHA256SUMS.txt --target '${{ github.sha }}' --title 'Atlas AI preview 1.3.0-beta.2' --notes-file PREVIEW_NOTES.md --prerelease --latest=false
+          gh release create v1.3.0-beta.3 dist/*.zip dist/SHA256SUMS.txt --target '${{ github.sha }}' --title 'Atlas AI preview 1.3.0-beta.3' --notes-file PREVIEW_NOTES.md --prerelease --latest=false
           if ($LASTEXITCODE -ne 0) { throw 'Preview release creation failed' }

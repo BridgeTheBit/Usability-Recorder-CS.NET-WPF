@@ -1,4 +1,4 @@
-# Atlas AI preview 1.3.0-beta.2
+# Atlas AI preview 1.3.0-beta.3
 
 Portable experimental build, based on Atlas 1.2.4. Extract to a new directory; its data folder is independent. The stable release is unchanged.
 

@@ -46,7 +46,7 @@ public sealed class AiWorkspace : Window
     public AiWorkspace(Session[] sessions, Session? current, Action<Session,double> navigate)
     {
         this.navigate = navigate; Title = "AI Workspace · Preview"; Width = 1050; Height = 800; MinWidth = 760; MinHeight = 600; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = (System.Windows.Media.Brush)Application.Current.FindResource("Background"); Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("Text");
+        SetResourceReference(BackgroundProperty, "Background"); SetResourceReference(ForegroundProperty, "Text");
         var root = new DockPanel { Margin = new Thickness(22) }; Content = root;
         var header = new StackPanel { Margin = new Thickness(0,0,0,12) }; DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
         header.Children.Add(new TextBlock { Text = "✦  AI Usability Intelligence", FontSize = 24, FontWeight = FontWeights.SemiBold });
