@@ -25,14 +25,14 @@ public static class PupilClient
             throw new TimeoutException("Pupil Capture did not respond. Enable Pupil Remote and check the address.");
         return reply;
     }
-    public static async Task<double> Start(string address, Func<double> clock)
+    public static async Task<double> Start(string address, Func<double> clock, string? recordingFolder)
     {
         return await Task.Run(() =>
         {
             double before = clock();
             double pupilTime = double.Parse(Request(address, "t"), CultureInfo.InvariantCulture);
             double after = clock();
-            var reply = Request(address, "R");
+            var reply = Request(address, recordingFolder == null ? "R" : $"R {recordingFolder}");
             if (!reply.Contains("OK", StringComparison.OrdinalIgnoreCase)) throw new IOException("Pupil start failed: " + reply);
             return pupilTime - (before + after) / 2;
         });

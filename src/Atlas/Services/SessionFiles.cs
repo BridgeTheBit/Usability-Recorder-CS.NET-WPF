@@ -113,6 +113,94 @@ public static class SessionFiles
         }
         return result.OrderBy(x => x.Time).ToList();
     }
+    public static List<RecordedEvent> ImportGaze(string path, Session session, double? videoDuration)
+    {
+        if (session.Width <= 0 || session.Height <= 0)
+            throw new InvalidOperationException("Capture dimensions are required for gaze import.");
+
+        string output = Path.Combine(session.Folder, "atlas-gaze.csv");
+        List<RecordedEvent> samples;
+        using (var csv = Parser(path))
+        {
+            var headers = csv.ReadFields() ?? [];
+            if (headers.Contains("gaze_timestamp") && headers.Contains("on_surf"))
+            {
+                if (session.PupilClockOffset is not double offset || !double.IsFinite(offset) || !double.IsFinite(session.VideoOffset))
+                    throw new InvalidOperationException("This session has no valid Pupil clock offset. Import a CSV already aligned to the video.");
+                if (session.CaptureAreas.Count > 1)
+                    throw new InvalidOperationException("Pupil Surface import requires a recording of the monitor covered by the selected surface. For combined displays, import a CSV already mapped to the full video.");
+
+                int time = Array.IndexOf(headers, "gaze_timestamp");
+                int x = Array.IndexOf(headers, "x_norm");
+                int y = Array.IndexOf(headers, "y_norm");
+                int onSurface = Array.IndexOf(headers, "on_surf");
+                if (x < 0 || y < 0) throw new FormatException("Pupil Surface CSV requires x_norm and y_norm.");
+
+                samples = [];
+                while (!csv.EndOfData)
+                {
+                    var row = csv.ReadFields()!;
+                    if (row.Length <= Math.Max(Math.Max(time, onSurface), Math.Max(x, y)))
+                        throw new FormatException("Incomplete row in Pupil Surface gaze CSV.");
+                    if (!bool.TryParse(row[onSurface], out var on) || !on) continue;
+                    double t = double.Parse(row[time], CultureInfo.InvariantCulture) - offset - session.VideoOffset;
+                    double nx = double.Parse(row[x], CultureInfo.InvariantCulture);
+                    double ny = 1 - double.Parse(row[y], CultureInfo.InvariantCulture);
+                    if (!double.IsFinite(t) || t < 0 || t > videoDuration
+                        || !double.IsFinite(nx) || nx < 0 || nx > 1 || !double.IsFinite(ny) || ny < 0 || ny > 1)
+                        continue;
+                    samples.Add(new(t, "gaze", session.Left + nx * session.Width, session.Top + ny * session.Height));
+                }
+                samples = samples.OrderBy(sample => sample.Time).ToList();
+                if (samples.Count == 0) throw new FormatException("No usable Pupil gaze samples overlap this video.");
+                KeepSurfaceExport(path, session.Folder);
+            }
+            else
+            {
+                samples = ReadGaze(path, session);
+                if (samples.Count == 0) throw new FormatException("The gaze CSV contains no samples.");
+            }
+        }
+
+        string temporary = output + ".tmp";
+        try
+        {
+            using (var writer = new StreamWriter(temporary))
+            {
+                writer.WriteLine("time_s,x_normalized,y_normalized");
+                foreach (var sample in samples)
+                    writer.WriteLine(FormattableString.Invariant(
+                        $"{sample.Time:R},{(sample.X - session.Left) / session.Width:R},{(sample.Y - session.Top) / session.Height:R}"));
+            }
+            File.Move(temporary, output, true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+        return samples;
+    }
+
+    private static void KeepSurfaceExport(string gazePath, string sessionFolder)
+    {
+        var relative = Path.GetRelativePath(sessionFolder, gazePath);
+        if (!Path.IsPathRooted(relative) && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            return;
+
+        string source = Path.GetDirectoryName(gazePath)!;
+        string destination = Path.Combine(sessionFolder, "eye-tracker", $"surface-import-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            string name = Path.GetFileName(file);
+            if (name.Equals(Path.GetFileName(gazePath), StringComparison.OrdinalIgnoreCase)
+                || name is "marker_detections.csv" or "surface_events.csv" or "surface_gaze_distribution.csv" or "surface_visibility.csv"
+                || name.StartsWith("fixations_on_surface_", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("surf_positions_", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("heatmap_", StringComparison.OrdinalIgnoreCase))
+                File.Copy(file, Path.Combine(destination, name));
+        }
+    }
     private static string Quote(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
     public static void ExportCsv(string path, IEnumerable<RecordedEvent> events)
     {

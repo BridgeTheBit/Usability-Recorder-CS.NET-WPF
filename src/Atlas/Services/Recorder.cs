@@ -89,7 +89,17 @@ public sealed class Recorder
             {
                 journal?.Write("pupil", "connecting", new { config.PupilAddress, config.PupilRealtime });
                 if (config.PupilRealtime) await PupilClient.Realtime(config.PupilAddress, "recording:start");
-                else Current.PupilClockOffset = await PupilClient.Start(config.PupilAddress, () => Elapsed);
+                else
+                {
+                    string? pupilFolder = null;
+                    if (Uri.TryCreate("tcp://" + config.PupilAddress, UriKind.Absolute, out var endpoint) && endpoint.IsLoopback)
+                    {
+                        pupilFolder = Path.GetFullPath(Path.Combine(Current.Folder, "eye-tracker"));
+                        Directory.CreateDirectory(pupilFolder);
+                    }
+                    Current.PupilClockOffset = await PupilClient.Start(config.PupilAddress, () => Elapsed, pupilFolder);
+                    journal?.Write("pupil", "recording_destination", new { folder = pupilFolder });
+                }
                 pupilStarted = true; journal?.Write("pupil", "recording_started", new { Current.PupilClockOffset });
             }
             if (process.HasExited) throw new IOException("Screen capture stopped during initialization.");

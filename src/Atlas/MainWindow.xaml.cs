@@ -403,17 +403,46 @@ public partial class MainWindow : Window
         var dialog = new OpenFolderDialog { Title = "Select a sessions folder" };
         if (dialog.ShowDialog() == true) { try { await RefreshSessions(dialog.FolderName); } catch (Exception ex) { Report(ex); } }
     }
-    private void ImportGaze(object sender, RoutedEventArgs e)
+    private async void ImportGaze(object sender, RoutedEventArgs e)
     {
-        if (selected == null) return;
-        var dialog = new OpenFileDialog { Filter = "Screen gaze CSV|*.csv", Title = "CSV columns: time_s, x_normalized, y_normalized (top-left origin)" };
-        if (dialog.ShowDialog() != true) return;
+        if (selected is not { } session || sender is not Button button || !button.IsEnabled) return;
+        button.IsEnabled = false;
         try
         {
-            gaze = SessionFiles.ReadGaze(dialog.FileName, selected);
-            Storage.WriteJson(System.IO.Path.Combine(selected.Folder, "atlas-gaze.json"), gaze); GazeOption.IsChecked = true; heatKey = ""; Status.Text = $"Imported {gaze.Count:N0} screen-mapped gaze samples";
+            double? videoDuration = Video.NaturalDuration.HasTimeSpan ? Video.NaturalDuration.TimeSpan.TotalSeconds : null;
+            var exports = await Task.Run(() => Directory.GetFiles(session.Folder, "gaze_positions_on_surface_*.csv",
+                new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }));
+            if (selected != session) return;
+
+            string path;
+            if (exports.Length == 1) path = exports[0];
+            else
+            {
+                var dialog = new OpenFileDialog
+                {
+                    Filter = "Gaze CSV|*.csv",
+                    Title = exports.Length > 1 ? "Choose a Pupil Surface gaze export" : "Choose a Pupil Surface or screen-mapped gaze CSV",
+                    InitialDirectory = exports.Length > 0 ? System.IO.Path.GetDirectoryName(exports[0]) : session.Folder
+                };
+                if (dialog.ShowDialog() != true) return;
+                path = dialog.FileName;
+            }
+
+            var imported = await Task.Run(() =>
+            {
+                var samples = SessionFiles.ImportGaze(path, session, videoDuration);
+                Storage.WriteJson(System.IO.Path.Combine(session.Folder, "atlas-gaze.json"), samples);
+                return samples;
+            });
+            if (selected != session) return;
+            gaze = imported;
+            heatKey = "";
+            GazeOption.IsChecked = true;
+            DrawOverlay();
+            Status.Text = $"Imported {gaze.Count:N0} gaze samples · atlas-gaze.csv";
         }
         catch (Exception ex) { Report(ex); }
+        finally { button.IsEnabled = true; }
     }
     private void ExportEvents(object sender, RoutedEventArgs e)
     {
