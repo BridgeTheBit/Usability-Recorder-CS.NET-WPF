@@ -18,5 +18,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v1.2.6 --json tagName 2>/dev/null || exit 0
-          gh release edit v1.2.6 --notes-file RELEASE_NOTES.md
+          gh release view v1.2.7 --json tagName 2>/dev/null || exit 0
+          gh release edit v1.2.7 --notes-file RELEASE_NOTES.md

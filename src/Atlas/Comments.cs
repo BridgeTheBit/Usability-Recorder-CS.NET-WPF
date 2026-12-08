@@ -5,8 +5,8 @@ using Atlas.Models;
 namespace Atlas;
 public partial class MainWindow
 {
-    private void MarkCommentStart(object sender, RoutedEventArgs e) { commentStart = Video.Position.TotalSeconds; commentEnd = null; CommentRange.Text = $"From {Video.Position:mm\\:ss}"; }
-    private void MarkCommentEnd(object sender, RoutedEventArgs e) { commentEnd = Video.Position.TotalSeconds; commentStart ??= commentEnd; if (commentEnd < commentStart) (commentStart, commentEnd) = (commentEnd, commentStart); CommentRange.Text = $"{TimeSpan.FromSeconds(commentStart.Value):mm\\:ss} – {TimeSpan.FromSeconds(commentEnd.Value):mm\\:ss}"; }
+    private void MarkCommentStart(object sender, RoutedEventArgs e) { commentStart = PlaybackPosition; commentEnd = null; CommentRange.Text = $"From {TimeSpan.FromSeconds(commentStart.Value):mm\\:ss}"; }
+    private void MarkCommentEnd(object sender, RoutedEventArgs e) { commentEnd = PlaybackPosition; commentStart ??= commentEnd; if (commentEnd < commentStart) (commentStart, commentEnd) = (commentEnd, commentStart); CommentRange.Text = $"{TimeSpan.FromSeconds(commentStart.Value):mm\\:ss} – {TimeSpan.FromSeconds(commentEnd.Value):mm\\:ss}"; }
     private void ManageComments(object sender, RoutedEventArgs e)
     {
         if (selected == null) return;

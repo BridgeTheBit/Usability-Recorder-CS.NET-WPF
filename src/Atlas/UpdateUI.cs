@@ -4,6 +4,14 @@ namespace Atlas;
 public partial class MainWindow
 {
     private AvailableRelease? availableUpdate;
+    private async Task RefreshAvailableUpdate()
+    {
+        availableUpdate = await AppUpdater.Latest();
+        VersionLabel.Text = availableUpdate is { } release
+            ? $"Version {AppUpdater.InstalledVersion} · {release.Version} available"
+            : $"Version {AppUpdater.InstalledVersion} · up to date";
+        UpdateButton.Content = availableUpdate == null ? "Check updates" : "Download and update";
+    }
     private async void CheckUpdates(object sender, RoutedEventArgs e)
     {
         if (recording || busy) { Status.Text = "Finish the recording before updating."; return; }
@@ -13,10 +21,7 @@ public partial class MainWindow
             if (availableUpdate == null)
             {
                 UpdateButton.Content = "Checking…";
-                availableUpdate = await AppUpdater.Latest();
-                if (availableUpdate == null) { VersionLabel.Text = "Version 1.2.4 · up to date"; UpdateButton.Content = "Check updates"; return; }
-                VersionLabel.Text = $"Version 1.2.4 · {availableUpdate.Version} available";
-                UpdateButton.Content = "Download and update";
+                await RefreshAvailableUpdate();
                 return;
             }
             busy = true; UpdateProgress.Value = 0; UpdateProgress.Visibility = Visibility.Visible;

@@ -42,8 +42,9 @@ public partial class MainWindow
     }
     private void ClearPlayback()
     {
+        ResetPausedFrame(); frameTimes = null; playhead = null;
         ++loadGeneration; Video.Stop(); Video.Close(); Video.Source = null;
-        selected = null; events.Clear(); notes.Clear(); gaze.Clear();
+        selected = null; events.Clear(); notes.Clear(); gaze.Clear(); fixations.Clear();
         heatKey = ""; heatBitmap = null; playing = false; PlayButton.Content = "▶";
         Overlay.Children.Clear(); Timeline.Children.Clear();
         PositionLabel.Text = FrameLabel.Text = Metrics.Text = SessionId.Text = CommentRange.Text = "";

@@ -40,7 +40,14 @@ public partial class MainWindow
             for (int i = 0; i < 40 && Video.NaturalVideoWidth == 0; i++) await Task.Delay(250);
             if (Video.NaturalVideoWidth == 0) throw new InvalidOperationException("WPF MediaElement could not decode captured video.");
             HeatOption.IsChecked = true; PathOption.IsChecked = true;
-            SeekTo(1.5); DrawOverlay(); CaptureScreenshot("smoke-dark.png");
+            SeekTo(1.5);
+            for (int i = 0; i < 60 && pausedFrameRequest != null; i++) await Task.Delay(100);
+            if (PausedFrame.Source == null || PlaybackPosition < 1.2) throw new InvalidOperationException("Paused seek did not render the requested frame.");
+            double beforeStep = PlaybackPosition;
+            BackFrame(this, new());
+            for (int i = 0; i < 60 && pausedFrameRequest != null; i++) await Task.Delay(100);
+            if (PausedFrame.Source == null || PlaybackPosition >= beforeStep) throw new InvalidOperationException("Stepping back did not render an earlier frame.");
+            CaptureScreenshot("smoke-dark.png");
             LightTheme.IsChecked = true; await Task.Delay(100); CaptureScreenshot("smoke-light.png");
             ToggleFullscreen(this, new());
             if (Insights.Visibility != Visibility.Collapsed || PlaylistPanel.Visibility != Visibility.Collapsed || MediaArea.Visibility != Visibility.Visible) throw new InvalidOperationException("Fullscreen layout regression.");
@@ -66,7 +73,7 @@ public partial class MainWindow
             details.Close();
             ShowPlayback(this, new());
             if (Status.Text == "Video exported") throw new InvalidOperationException("Export status leaked to another page.");
-            Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "dark and light themes", "media-only fullscreen", "click video export with progress", "CSV export", "browser WebSocket protocol and connection indicator", "mouse heatmap and path rendering", "Full Analysis table" } });
+            Storage.WriteJson(Path.Combine(root, "smoke-result.json"), new { Success = true, session.Duration, session.VideoOffset, Events = data.Count, VideoWidth = Video.NaturalVideoWidth, Checks = new[] { "WPF startup", "desktop capture", "first-frame timestamp", "input persistence", "video decode", "paused seeking and frame stepping", "dark and light themes", "media-only fullscreen", "click video export with progress", "CSV export", "browser WebSocket protocol and connection indicator", "mouse heatmap and path rendering", "Full Analysis table" } });
             closing = true; Application.Current.Shutdown(0);
         }
         catch (Exception e)

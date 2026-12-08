@@ -24,6 +24,10 @@ public partial class MainWindow : Window
     private List<RecordedEvent> events = new();
     private List<RecordedEvent> notes = new();
     private List<RecordedEvent> gaze = new();
+    private List<RecordedEvent> fixations = new();
+    private static readonly Brush GazeFill = new SolidColorBrush(Color.FromArgb(145, 250, 50, 100));
+    private static readonly Brush FixationColor = Brushes.SeaGreen;
+    private Line? playhead;
     private Session? selected;
     private bool busy, recording, playing, seeking, updatingSeek, fullscreen, closing;
     private WindowState previousState;
@@ -47,6 +51,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        VersionLabel.Text = $"Version {AppUpdater.InstalledVersion}";
         try
         {
             var config = Storage.ReadJson<Settings>(System.IO.Path.Combine(Storage.Root, "settings.json")) ?? new();
@@ -71,12 +76,13 @@ public partial class MainWindow : Window
     }
     private async Task CheckForUpdates()
     {
+        UpdateButton.IsEnabled = false;
         try
         {
-            availableUpdate = await AppUpdater.Latest();
-            if (availableUpdate != null) { VersionLabel.Text = $"Version 1.2.4 · {availableUpdate.Version} available"; UpdateButton.Content = "Download and update"; }
+            await RefreshAvailableUpdate();
         }
-        catch (Exception) { VersionLabel.Text = "Version 1.2.4"; }
+        catch (Exception) { VersionLabel.Text = $"Version {AppUpdater.InstalledVersion}"; }
+        finally { UpdateButton.IsEnabled = true; }
     }
     private nint WindowMessage(nint hwnd, int message, nint wparam, nint lparam, ref bool handled)
     {
@@ -147,11 +153,20 @@ public partial class MainWindow : Window
             }
         }
         if (selected == null) return;
-        if (!seeking) { updatingSeek = true; Seek.Value = Video.Position.TotalSeconds; updatingSeek = false; }
-        PositionLabel.Text = $"{Video.Position:mm\\:ss} / {TimeSpan.FromSeconds(Seek.Maximum):mm\\:ss}";
+        double position = PlaybackPosition;
+        if (!seeking) { updatingSeek = true; Seek.Value = position; updatingSeek = false; }
+        PositionLabel.Text = $"{TimeSpan.FromSeconds(position):mm\\:ss\\.fff} / {TimeSpan.FromSeconds(Seek.Maximum):mm\\:ss}";
         int totalFrames = (int)Math.Round(Seek.Maximum * Math.Max(1, selected.Fps));
-        FrameLabel.Text = $"Frame {Math.Clamp((int)(Video.Position.TotalSeconds * selected.Fps) + 1, 1, Math.Max(1, totalFrames))} / {totalFrames}";
-        DrawOverlay(); if (PlaybackPage.Visibility == Visibility.Visible) DrawTimeline();
+        int frame = (int)(position * selected.Fps) + 1;
+        if (frameTimes is { IsCompletedSuccessfully: true })
+        {
+            var times = frameTimes.Result;
+            totalFrames = times.Length;
+            int index = Array.BinarySearch(times, position);
+            frame = index >= 0 ? index + 1 : ~index;
+        }
+        FrameLabel.Text = $"Frame {Math.Clamp(frame, 1, Math.Max(1, totalFrames))} / {totalFrames}";
+        if (PlaybackPage.Visibility == Visibility.Visible) { DrawOverlay(); UpdatePlayhead(); }
     }
     private void ShowRecord(object sender, RoutedEventArgs e) { if (!recording) Status.Text = ""; RefreshDisplays(); RecordPage.Visibility = Visibility.Visible; PlaybackPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PageTitle.Text = "New Record"; Video.Pause(); playing = false; PlayButton.Content = "▶"; }
     private void ShowPlayback(object sender, RoutedEventArgs e) { if (!recording) Status.Text = ""; RecordPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PlaybackPage.Visibility = Visibility.Visible; PageTitle.Text = "Playback"; }
@@ -173,7 +188,8 @@ public partial class MainWindow : Window
     {
         if (SessionList.SelectedItem is not Session session) { if (!recording && PlaybackPage.Visibility == Visibility.Visible) ClearPlayback(); return; }
         int generation = ++loadGeneration;
-        Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = []; videoFileDuration = null; commentStart = commentEnd = null; CommentRange.Text = "";
+        ResetPausedFrame(); frameTimes = null;
+        Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = []; fixations = []; videoFileDuration = null; commentStart = commentEnd = null; CommentRange.Text = "";
         EmptyPlayer.Visibility = Visibility.Collapsed; Status.Text = "Loading session…";
         try
         {
@@ -184,10 +200,28 @@ public partial class MainWindow : Window
             videoFileDuration = loaded.Duration;
             notes = SessionFiles.ReadNotes(session);
             gaze = Storage.ReadJson<List<RecordedEvent>>(System.IO.Path.Combine(session.Folder, "atlas-gaze.json")) ?? [];
+            string? fixationWarning = null;
+            try
+            {
+                var loadedFixations = await Task.Run(() =>
+                {
+                    var saved = Storage.ReadJson<List<RecordedEvent>>(System.IO.Path.Combine(session.Folder, "atlas-fixations.json"));
+                    if (saved != null) return saved;
+                    var exports = SessionFiles.FindSurfaceGaze(session);
+                    return exports.Length == 1 ? SessionFiles.ReadFixations(exports[0], session, loaded.Duration) : [];
+                });
+                if (generation != loadGeneration) return;
+                fixations = loadedFixations;
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or JsonException)
+            {
+                fixationWarning = $"Fixations unavailable · {ex.Message}";
+            }
+            if (generation != loadGeneration) return;
             Video.Source = new Uri(videoPath);
             Video.Play(); Seek.Maximum = Math.Max(0.001, videoFileDuration ?? session.Duration);
             SessionId.Text = "Session  " + session.Id; UpdateMetrics(); DrawTimeline();
-            Status.Text = session.Error ?? "Session ready";
+            Status.Text = session.Error ?? fixationWarning ?? "Session ready";
         }
         catch (Exception ex) { Report(ex); }
     }
@@ -208,18 +242,44 @@ public partial class MainWindow : Window
     private void TogglePlay(object sender, RoutedEventArgs e)
     {
         if (selected == null) return;
-        playing = !playing;
-        if (playing) { if (Video.Position.TotalSeconds >= Seek.Maximum - 0.05) Video.Position = TimeSpan.Zero; Video.Play(); } else Video.Pause();
+        if (playing)
+        {
+            Video.Pause();
+            playing = false;
+        }
+        else
+        {
+            double position = NavigationPosition;
+            ResetPausedFrame();
+            Video.Position = TimeSpan.FromSeconds(position >= Seek.Maximum - 0.05 ? 0 : position);
+            Video.Play();
+            playing = true;
+        }
         PlayButton.Content = playing ? "Ⅱ" : "▶";
     }
-    private void SeekTo(double time) { Video.Position = TimeSpan.FromSeconds(Math.Clamp(time, 0, Seek.Maximum)); DrawOverlay(); DrawTimeline(); }
+    private void SeekTo(double time)
+    {
+        double position = Math.Clamp(time, 0, Seek.Maximum);
+        if (playing) Video.Position = TimeSpan.FromSeconds(position);
+        else ShowPausedFrame(position);
+        DrawOverlay();
+        UpdatePlayhead();
+    }
     private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e) { if (!updatingSeek && selected != null) SeekTo(e.NewValue); }
     private void SeekBegin(object sender, MouseButtonEventArgs e) => seeking = true;
     private void SeekEnd(object sender, MouseButtonEventArgs e) => seeking = false;
-    private void BackFive(object sender, RoutedEventArgs e) => SeekTo(Video.Position.TotalSeconds - 5);
-    private void ForwardFive(object sender, RoutedEventArgs e) => SeekTo(Video.Position.TotalSeconds + 5);
-    private void BackFrame(object sender, RoutedEventArgs e) { Video.Pause(); playing = false; PlayButton.Content = "▶"; SeekTo(Video.Position.TotalSeconds - 1.0 / (selected?.Fps ?? 30)); }
-    private void ForwardFrame(object sender, RoutedEventArgs e) { Video.Pause(); playing = false; PlayButton.Content = "▶"; SeekTo(Video.Position.TotalSeconds + 1.0 / (selected?.Fps ?? 30)); }
+    private void BackFive(object sender, RoutedEventArgs e) => SeekTo(NavigationPosition - 5);
+    private void ForwardFive(object sender, RoutedEventArgs e) => SeekTo(NavigationPosition + 5);
+    private void BackFrame(object sender, RoutedEventArgs e) => StepFrame(-1);
+    private void ForwardFrame(object sender, RoutedEventArgs e) => StepFrame(1);
+    private void StepFrame(int direction)
+    {
+        if (selected == null) return;
+        Video.Pause();
+        playing = false;
+        PlayButton.Content = "▶";
+        ShowPausedFrame(NavigationPosition, direction);
+    }
     private void ChangeSpeed(object sender, RoutedEventArgs e) { speedIndex = (speedIndex + 1) % speeds.Length; Video.SpeedRatio = speeds[speedIndex]; SpeedButton.Content = speeds[speedIndex] + "×"; }
     private static Brush EventColor(string detail) => (Brush)new BrushConverter().ConvertFromString(detail switch { "L" => "#35CEF2", "R" => "#FFB94A", "M" => "#AC86FF", "B" => "#F56B98", "F" => "#53DFB5", _ => "#94A8C7" })!;
     private (double X, double Y, double Scale) VideoBounds()
@@ -234,7 +294,8 @@ public partial class MainWindow : Window
     {
         Overlay.Children.Clear(); if (selected == null) return;
         var bounds = VideoBounds(); if (bounds.Scale <= 0) return;
-        double now = Video.Position.TotalSeconds;
+        double now = PlaybackPosition;
+        double gazeTime = now - selected.GazeDelayMs / 1000.0;
         Point Map(RecordedEvent value) => new(bounds.X + (value.X - selected.Left) * bounds.Scale, bounds.Y + (value.Y - selected.Top) * bounds.Scale);
         if (HeatOption.IsChecked == true || GazeOption.IsChecked == true)
         {
@@ -264,8 +325,15 @@ public partial class MainWindow : Window
                 var marker = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(value.Detail is "B" or "F" ? 5 : 16), Background = EventColor(value.Detail), Opacity = 1 - (now - value.Time) * 0.8, Child = new TextBlock { Text = value.Detail switch { "B" => "◀", "F" => "▶", _ => value.Detail }, Foreground = Brushes.Black, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
                 Canvas.SetLeft(marker, point.X - 16); Canvas.SetTop(marker, point.Y - 16); Overlay.Children.Add(marker);
             }
-        if (GazePointOption.IsChecked == true && gaze.Count > 0 && now <= gaze[^1].Time
-            && WindowEvents(gaze, now - 0.05, now).LastOrDefault() is { } sample)
+        if (FixationOption.IsChecked == true
+            && fixations.LastOrDefault(f => f.Time <= gazeTime && f.Time + f.Duration > gazeTime) is { } fixation)
+        {
+            var point = Map(fixation);
+            var ring = new Ellipse { Width = 32, Height = 32, Stroke = FixationColor, StrokeThickness = 2 };
+            Canvas.SetLeft(ring, point.X - 16); Canvas.SetTop(ring, point.Y - 16); Overlay.Children.Add(ring);
+        }
+        if (GazePointOption.IsChecked == true && gaze.Count > 0 && gazeTime <= gaze[^1].Time
+            && WindowEvents(gaze, gazeTime - 0.05, gazeTime).LastOrDefault() is { } sample)
         {
             var point = Map(sample);
             const double diameter = 20;
@@ -273,10 +341,7 @@ public partial class MainWindow : Window
             {
                 Width = diameter,
                 Height = diameter,
-                Fill = Brushes.Transparent,
-                Stroke = Brushes.OrangeRed,
-                StrokeThickness = 3,
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 4, Opacity = 0.9 }
+                Fill = GazeFill
             };
             Canvas.SetLeft(marker, point.X - diameter / 2);
             Canvas.SetTop(marker, point.Y - diameter / 2);
@@ -338,16 +403,30 @@ public partial class MainWindow : Window
     private void DrawTimeline()
     {
         if (Timeline == null) return;
-        Timeline.Children.Clear(); string[] lanes = ["click", "scroll", "key", "browser", "comment"];
+        Timeline.Children.Clear(); string[] lanes = ["click", "scroll", "key", "browser", "comment", "fixation"];
         for (int i = 0; i < lanes.Length; i++)
         {
             double y = 7 + i * 16;
             var label = new TextBlock { Text = lanes[i].ToUpperInvariant(), FontSize = 9, Foreground = (Brush)FindResource("Muted") };
             Canvas.SetTop(label, y - 5); Timeline.Children.Add(label);
             Timeline.Children.Add(new Line { X1 = LaneStart, X2 = LaneStart + TimelineWidth, Y1 = y, Y2 = y, Stroke = (Brush)FindResource("Line") });
-            foreach (var value in events.Concat(notes).Where(x => x.Kind == lanes[i]).GroupBy(x => (int)TimelineX(x.Time)).Select(x => x.First()))
+            var laneEvents = lanes[i] == "fixation" ? fixations
+                : events.Concat(notes).Where(x => x.Kind == lanes[i]).GroupBy(x => (int)TimelineX(x.Time)).Select(x => x.First());
+            foreach (var value in laneEvents)
             {
-                if (value.Kind == "comment" && value.Duration > 0)
+                if (value.Kind == "fixation" && selected is { } session)
+                {
+                    double start = value.Time + session.GazeDelayMs / 1000.0;
+                    double end = start + value.Duration;
+                    if (end <= 0 || start >= Seek.Maximum) continue;
+                    Timeline.Children.Add(new Line
+                    {
+                        X1 = TimelineX(start), X2 = Math.Max(TimelineX(start) + 1, TimelineX(end)), Y1 = y, Y2 = y,
+                        Stroke = FixationColor, StrokeThickness = 5,
+                        ToolTip = $"Fixation {value.Detail} · {value.Duration * 1000:F0} ms"
+                    });
+                }
+                else if (value.Kind == "comment" && value.Duration > 0)
                     Timeline.Children.Add(new Line { X1 = TimelineX(value.Time), X2 = TimelineX(value.Time + value.Duration), Y1 = y, Y2 = y, Stroke = Brushes.DeepPink, StrokeThickness = 5 });
                 else
                 {
@@ -356,14 +435,19 @@ public partial class MainWindow : Window
                 }
             }
         }
-        double head = TimelineX(Video.Position.TotalSeconds);
-        Timeline.Children.Add(new Line { X1 = head, X2 = head, Y1 = 0, Y2 = 78, Stroke = Brushes.DarkOrange, StrokeThickness = 2, IsHitTestVisible = false });
+        playhead = new Line { Y1 = 0, Y2 = 7 + (lanes.Length - 1) * 16 + 7, Stroke = Brushes.DarkOrange, StrokeThickness = 2, IsHitTestVisible = false };
+        UpdatePlayhead();
+        Timeline.Children.Add(playhead);
+    }
+    private void UpdatePlayhead()
+    {
+        if (playhead != null) playhead.X1 = playhead.X2 = TimelineX(PlaybackPosition);
     }
     private void TimelineSeek(object sender, MouseButtonEventArgs e) => SeekTo((e.GetPosition(Timeline).X - LaneStart) / TimelineWidth * Seek.Maximum);
     private void AddComment(object sender, RoutedEventArgs e)
     {
         if (selected == null || string.IsNullOrWhiteSpace(CommentText.Text)) return;
-        try { double start = commentStart ?? Video.Position.TotalSeconds;
+        try { double start = commentStart ?? PlaybackPosition;
             notes.Add(new(start, "comment", Detail: CommentText.Text.Trim(), Duration: Math.Max(0, (commentEnd ?? start) - start)));
             commentStart = commentEnd = null; CommentRange.Text = ""; notes.Sort((a, b) => a.Time.CompareTo(b.Time)); Storage.WriteJson(System.IO.Path.Combine(selected.Folder, "atlas-comments.json"), notes); CommentText.Clear(); DrawTimeline(); UpdateMetrics(); }
         catch (Exception ex) { Report(ex); }
@@ -432,8 +516,7 @@ public partial class MainWindow : Window
         try
         {
             double? videoDuration = videoFileDuration;
-            var exports = await Task.Run(() => Directory.GetFiles(session.Folder, "gaze_positions_on_surface_*.csv",
-                new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }));
+            var exports = await Task.Run(() => SessionFiles.FindSurfaceGaze(session));
             if (selected != session) return;
 
             string path;
@@ -452,16 +535,20 @@ public partial class MainWindow : Window
 
             var imported = await Task.Run(() =>
             {
+                var fixationData = SessionFiles.ReadFixations(path, session, videoDuration);
                 var samples = SessionFiles.ImportGaze(path, session, videoDuration);
                 Storage.WriteJson(System.IO.Path.Combine(session.Folder, "atlas-gaze.json"), samples);
-                return samples;
+                Storage.WriteJson(System.IO.Path.Combine(session.Folder, "atlas-fixations.json"), fixationData);
+                return (Samples: samples, Fixations: fixationData);
             });
             if (selected != session) return;
-            gaze = imported;
+            gaze = imported.Samples;
+            fixations = imported.Fixations;
             heatKey = "";
             GazePointOption.IsChecked = true;
             DrawOverlay();
-            Status.Text = $"Imported {gaze.Count:N0} gaze samples · atlas-gaze.csv";
+            DrawTimeline();
+            Status.Text = $"Imported {gaze.Count:N0} gaze samples and {fixations.Count:N0} fixations · atlas-gaze.csv";
         }
         catch (Exception ex) { Report(ex); }
         finally { button.IsEnabled = true; }
@@ -521,6 +608,6 @@ public partial class MainWindow : Window
         if (busy) { Status.Text = "Wait for the current recording operation to finish."; return; }
         await FinishRecording();
         try { Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), ReadSettings()); } catch (Exception) { }
-        timer.Stop(); if (extensionBridge != null) await extensionBridge.DisposeAsync(); Video.Close(); NativeInput.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); closing = true; Close();
+        timer.Stop(); ResetPausedFrame(); if (extensionBridge != null) await extensionBridge.DisposeAsync(); Video.Close(); NativeInput.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); closing = true; Close();
     }
 }

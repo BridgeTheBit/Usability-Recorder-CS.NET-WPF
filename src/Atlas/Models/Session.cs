@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 namespace Atlas.Models;
@@ -6,7 +7,7 @@ public record CaptureArea(int Left, int Top, int Width, int Height)
 {
     public bool Contains(double x, double y) => x >= Left && x < Left + Width && y >= Top && y < Top + Height;
 }
-public sealed class Session
+public sealed class Session : INotifyPropertyChanged
 {
     public string Id { get; set; } = "";
     public string Participant { get; set; } = "";
@@ -28,9 +29,16 @@ public sealed class Session
     public string Status { get; set; } = "Starting";
     public string? Error { get; set; }
     public double? PupilClockOffset { get; set; }
+    public int GazeDelayMs { get; set; }
     public string Folder { get; set; } = "";
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Label) ? Label : string.IsNullOrWhiteSpace(Task) ? Id : Task;
     public string Subtitle => $"{Participant}  ·  {Started:MMM dd, yyyy}  ·  {TimeSpan.FromSeconds(Duration):mm\\:ss}";
+    public event PropertyChangedEventHandler? PropertyChanged;
+    internal void NotifyEdited()
+    {
+        PropertyChanged?.Invoke(this, new(nameof(DisplayTitle)));
+        PropertyChanged?.Invoke(this, new(nameof(Subtitle)));
+    }
     public void Save() => Storage.WriteJson(Path.Combine(Folder, "session.json"), this);
 }
 public sealed class Settings

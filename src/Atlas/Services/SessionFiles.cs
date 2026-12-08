@@ -178,6 +178,56 @@ public static class SessionFiles
         }
         return result.OrderBy(x => x.Time).ToList();
     }
+    internal const string SurfaceGazePrefix = "gaze_positions_on_surface_";
+
+    internal static string[] FindSurfaceGaze(Session session) => Directory.GetFiles(session.Folder,
+        SurfaceGazePrefix + "*.csv",
+        new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint });
+
+    internal static List<RecordedEvent> ReadFixations(string gazePath, Session session, double? videoDuration)
+    {
+        string name = Path.GetFileName(gazePath);
+        if (!name.StartsWith(SurfaceGazePrefix, StringComparison.OrdinalIgnoreCase)
+            || session.PupilClockOffset is not double offset || !double.IsFinite(offset)
+            || !double.IsFinite(session.VideoOffset) || session.Width <= 0 || session.Height <= 0 || session.CaptureAreas.Count > 1)
+            return [];
+        string path = Path.Combine(Path.GetDirectoryName(gazePath)!, "fixations_on_surface_" + name[SurfaceGazePrefix.Length..]);
+        if (!File.Exists(path)) return [];
+
+        using var csv = Parser(path);
+        var headers = csv.ReadFields() ?? [];
+        int[] columns = new[] { "fixation_id", "start_timestamp", "duration", "norm_pos_x", "norm_pos_y", "on_surf", "world_timestamp" }
+            .Select(column => Array.IndexOf(headers, column)).ToArray();
+        if (columns.Any(column => column < 0)) throw new FormatException("The Pupil fixation CSV is missing required columns.");
+        int lastColumn = columns.Max();
+        var byId = new Dictionary<string, (RecordedEvent Event, double FrameDistance)>();
+        while (!csv.EndOfData)
+        {
+            var row = csv.ReadFields()!;
+            if (row.Length <= lastColumn) throw new FormatException("Incomplete row in Pupil Surface fixation CSV.");
+            if (!bool.TryParse(row[columns[5]], out bool onSurface) || !onSurface) continue;
+            double start = Number(1);
+            double length = Number(2) / 1000;
+            double x = Number(3), y = 1 - Number(4);
+            double time = start - offset - session.VideoOffset;
+            double end = Math.Min(time + length, videoDuration ?? double.PositiveInfinity);
+            double frameDistance = Math.Abs(Number(6) - (start + length / 2));
+            if (!double.IsFinite(time) || !double.IsFinite(end) || !double.IsFinite(frameDistance)
+                || !double.IsFinite(x) || x < 0 || x > 1 || !double.IsFinite(y) || y < 0 || y > 1)
+                continue;
+            time = Math.Max(0, time);
+            if (end <= time) continue;
+
+            string id = row[columns[0]];
+            // Pupil repeats a fixation across world frames; use the in-surface position nearest its midpoint.
+            if (!byId.TryGetValue(id, out var current) || frameDistance < current.FrameDistance)
+                byId[id] = (new(time, "fixation", session.Left + x * session.Width, session.Top + y * session.Height, id, end - time), frameDistance);
+
+            double Number(int index) => double.Parse(row[columns[index]], CultureInfo.InvariantCulture);
+        }
+        return byId.Values.Select(value => value.Event).OrderBy(value => value.Time).ToList();
+    }
+
     public static List<RecordedEvent> ImportGaze(string path, Session session, double? videoDuration)
     {
         if (session.Width <= 0 || session.Height <= 0)
