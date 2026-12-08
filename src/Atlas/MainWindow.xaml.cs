@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private WindowState previousState;
     private Thickness previousMargin;
     private int loadGeneration;
+    private double? videoFileDuration;
     private string heatKey = "";
     private BitmapSource? heatBitmap;
     private string lastWindow = "";
@@ -172,17 +173,19 @@ public partial class MainWindow : Window
     {
         if (SessionList.SelectedItem is not Session session) { if (!recording && PlaybackPage.Visibility == Visibility.Visible) ClearPlayback(); return; }
         int generation = ++loadGeneration;
-        Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = []; commentStart = commentEnd = null; CommentRange.Text = "";
+        Video.Stop(); playing = false; PlayButton.Content = "▶"; selected = session; events = []; notes = []; gaze = []; videoFileDuration = null; commentStart = commentEnd = null; CommentRange.Text = "";
         EmptyPlayer.Visibility = Visibility.Collapsed; Status.Text = "Loading session…";
         try
         {
-            var loaded = await Task.Run(() => SessionFiles.ReadEvents(session));
+            string videoPath = System.IO.Path.Combine(session.Folder, "screen_recording.mp4");
+            var loaded = await Task.Run(() => (Events: SessionFiles.ReadEvents(session), Duration: SessionFiles.ReadVideoDuration(videoPath)));
             if (generation != loadGeneration) return;
-            events = loaded;
+            events = loaded.Events;
+            videoFileDuration = loaded.Duration;
             notes = SessionFiles.ReadNotes(session);
             gaze = Storage.ReadJson<List<RecordedEvent>>(System.IO.Path.Combine(session.Folder, "atlas-gaze.json")) ?? [];
-            Video.Source = new Uri(System.IO.Path.Combine(session.Folder, "screen_recording.mp4"));
-            Video.Play(); Seek.Maximum = Math.Max(0.001, session.Duration);
+            Video.Source = new Uri(videoPath);
+            Video.Play(); Seek.Maximum = Math.Max(0.001, videoFileDuration ?? session.Duration);
             SessionId.Text = "Session  " + session.Id; UpdateMetrics(); DrawTimeline();
             Status.Text = session.Error ?? "Session ready";
         }
@@ -196,7 +199,8 @@ public partial class MainWindow : Window
     private void MediaOpened(object sender, RoutedEventArgs e)
     {
         if (!playing) { Video.Pause(); Video.Position = TimeSpan.Zero; }
-        if (Video.NaturalDuration.HasTimeSpan) Seek.Maximum = Video.NaturalDuration.TimeSpan.TotalSeconds;
+        if (videoFileDuration is double duration) Seek.Maximum = duration;
+        else if (Video.NaturalDuration.HasTimeSpan) Seek.Maximum = Video.NaturalDuration.TimeSpan.TotalSeconds;
         DrawTimeline();
     }
     private void MediaEnded(object sender, RoutedEventArgs e) { playing = false; PlayButton.Content = "▶"; Video.Pause(); }
@@ -260,6 +264,24 @@ public partial class MainWindow : Window
                 var marker = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(value.Detail is "B" or "F" ? 5 : 16), Background = EventColor(value.Detail), Opacity = 1 - (now - value.Time) * 0.8, Child = new TextBlock { Text = value.Detail switch { "B" => "◀", "F" => "▶", _ => value.Detail }, Foreground = Brushes.Black, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
                 Canvas.SetLeft(marker, point.X - 16); Canvas.SetTop(marker, point.Y - 16); Overlay.Children.Add(marker);
             }
+        if (GazePointOption.IsChecked == true && gaze.Count > 0 && now <= gaze[^1].Time
+            && WindowEvents(gaze, now - 0.05, now).LastOrDefault() is { } sample)
+        {
+            var point = Map(sample);
+            const double diameter = 20;
+            var marker = new Ellipse
+            {
+                Width = diameter,
+                Height = diameter,
+                Fill = Brushes.Transparent,
+                Stroke = Brushes.OrangeRed,
+                StrokeThickness = 3,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 4, Opacity = 0.9 }
+            };
+            Canvas.SetLeft(marker, point.X - diameter / 2);
+            Canvas.SetTop(marker, point.Y - diameter / 2);
+            Overlay.Children.Add(marker);
+        }
         var comment = notes.LastOrDefault(x => x.Time <= now && x.Time + Math.Max(3, x.Duration) > now);
         if (comment != null)
         {
@@ -409,7 +431,7 @@ public partial class MainWindow : Window
         button.IsEnabled = false;
         try
         {
-            double? videoDuration = Video.NaturalDuration.HasTimeSpan ? Video.NaturalDuration.TimeSpan.TotalSeconds : null;
+            double? videoDuration = videoFileDuration;
             var exports = await Task.Run(() => Directory.GetFiles(session.Folder, "gaze_positions_on_surface_*.csv",
                 new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }));
             if (selected != session) return;
@@ -437,7 +459,7 @@ public partial class MainWindow : Window
             if (selected != session) return;
             gaze = imported;
             heatKey = "";
-            GazeOption.IsChecked = true;
+            GazePointOption.IsChecked = true;
             DrawOverlay();
             Status.Text = $"Imported {gaze.Count:N0} gaze samples · atlas-gaze.csv";
         }

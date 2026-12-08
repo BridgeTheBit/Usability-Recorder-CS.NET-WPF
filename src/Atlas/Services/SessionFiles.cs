@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -7,6 +8,70 @@ using Microsoft.VisualBasic.FileIO;
 namespace Atlas.Services;
 public static class SessionFiles
 {
+    // Atlas records MP4. Use its movie timescale because MediaElement can report a rounded duration.
+    internal static double? ReadVideoDuration(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            if (!FindMp4Box(stream, stream.Length, "moov"u8, out long movieEnd)
+                || !FindMp4Box(stream, movieEnd, "mvhd"u8, out long headerEnd)
+                || headerEnd - stream.Position < 20)
+                return null;
+
+            Span<byte> header = stackalloc byte[32];
+            stream.ReadExactly(header[..20]);
+            uint scale;
+            ulong duration;
+            switch (header[0])
+            {
+                case 0:
+                    scale = BinaryPrimitives.ReadUInt32BigEndian(header[12..]);
+                    duration = BinaryPrimitives.ReadUInt32BigEndian(header[16..]);
+                    if (duration == uint.MaxValue) return null;
+                    break;
+                case 1 when headerEnd - stream.Position >= 12:
+                    stream.ReadExactly(header[20..]);
+                    scale = BinaryPrimitives.ReadUInt32BigEndian(header[20..]);
+                    duration = BinaryPrimitives.ReadUInt64BigEndian(header[24..]);
+                    if (duration == ulong.MaxValue) return null;
+                    break;
+                default:
+                    return null;
+            }
+            return scale > 0 && duration > 0 ? (double)duration / scale : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    private static bool FindMp4Box(Stream stream, long limit, ReadOnlySpan<byte> type, out long end)
+    {
+        Span<byte> header = stackalloc byte[8];
+        Span<byte> extendedSize = stackalloc byte[8];
+        end = 0;
+        while (limit - stream.Position >= header.Length)
+        {
+            long start = stream.Position;
+            stream.ReadExactly(header);
+            ulong size = BinaryPrimitives.ReadUInt32BigEndian(header);
+            if (size == 1)
+            {
+                if (limit - stream.Position < extendedSize.Length) return false;
+                stream.ReadExactly(extendedSize);
+                size = BinaryPrimitives.ReadUInt64BigEndian(extendedSize);
+                if (size < 16) return false;
+            }
+            else if (size == 0) size = (ulong)(limit - start);
+
+            if (size < (ulong)(stream.Position - start) || size > (ulong)(limit - start)) return false;
+            end = start + (long)size;
+            if (header[4..].SequenceEqual(type)) return true;
+            stream.Position = end;
+        }
+        return false;
+    }
+
     public static List<Session> Discover(string root)
     {
         if (!Directory.Exists(root)) return [];
