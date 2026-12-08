@@ -22,7 +22,11 @@ jobs:
       - name: Bundle FFmpeg and browser extension
         shell: pwsh
         run: |
-          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip
+          $ffmpegUrl = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
+          $expectedHash = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          curl.exe --fail --location --silent --show-error --connect-timeout 20 --max-time 180 --retry 3 --retry-connrefused --retry-max-time 240 --output ffmpeg.zip $ffmpegUrl
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg download failed (curl exit code $LASTEXITCODE)." }
+          if ((Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash -ne $expectedHash) { throw 'FFmpeg archive checksum mismatch.' }
           Expand-Archive ffmpeg.zip ffmpeg-download
           New-Item -ItemType Directory -Force dist/app/ffmpeg | Out-Null
           Copy-Item (Get-ChildItem ffmpeg-download -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName dist/app/ffmpeg/ffmpeg.exe
