@@ -1,7 +1,5 @@
-Atlas WPF 1.2.7 (.NET 10)
+Atlas WPF 1.2.8 (.NET 10)
 
-- Playback shows Pupil fixation intervals on a Fixation timeline track and can display fixation rings over the video.
-- The moving gaze marker uses a filled translucent pink circle. Recordings can save an individual gaze delay in milliseconds.
-- Paused seeking and frame stepping display decoded video frames using their actual timestamps.
-- Recording details can be edited in Playback, and recordings can be moved to the Windows Recycle Bin.
-- Update checks compare GitHub releases with the running application version.
+- Pupil Core clock alignment samples the start and end of each recording and corrects measured clock drift when it exceeds sampling uncertainty.
+- Playback aligns gaze and fixation markers with recorded video frame timestamps.
+- Previously recorded sessions retain compatibility with their existing clock offset.

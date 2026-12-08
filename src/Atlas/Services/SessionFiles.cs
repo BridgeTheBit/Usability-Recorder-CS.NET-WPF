@@ -180,6 +180,32 @@ public static class SessionFiles
     }
     internal const string SurfaceGazePrefix = "gaze_positions_on_surface_";
 
+    internal static Func<double, double>? PupilTimeToVideo(Session session)
+    {
+        if (!double.IsFinite(session.VideoOffset)) return null;
+        double videoOffset = session.VideoOffset;
+        if (!Valid(session.PupilClockStart))
+            return session.PupilClockOffset is double offset && double.IsFinite(offset)
+                ? pupilTime => pupilTime - offset - videoOffset : null;
+
+        var start = session.PupilClockStart!;
+        double scale = 1;
+        if (session.PupilClockEnd is { } end && Valid(end))
+        {
+            double elapsed = end.Elapsed - start.Elapsed, pupilElapsed = end.PupilTime - start.PupilTime;
+            // Do not turn network jitter or a Pupil clock reset into playback drift.
+            double uncertainty = (start.RoundTrip + end.RoundTrip) / 2;
+            double drift = Math.Abs(elapsed - pupilElapsed);
+            if (elapsed >= 5 && drift > uncertainty && drift <= elapsed * .001)
+                scale = elapsed / pupilElapsed;
+        }
+        return pupilTime => (pupilTime - start.PupilTime) * scale + (start.Elapsed - videoOffset);
+
+        static bool Valid(PupilClockSample? sample) => sample != null
+            && double.IsFinite(sample.Elapsed) && double.IsFinite(sample.PupilTime)
+            && double.IsFinite(sample.RoundTrip) && sample.RoundTrip is >= 0 and <= 0.1;
+    }
+
     internal static string[] FindSurfaceGaze(Session session) => Directory.GetFiles(session.Folder,
         SurfaceGazePrefix + "*.csv",
         new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint });
@@ -188,8 +214,8 @@ public static class SessionFiles
     {
         string name = Path.GetFileName(gazePath);
         if (!name.StartsWith(SurfaceGazePrefix, StringComparison.OrdinalIgnoreCase)
-            || session.PupilClockOffset is not double offset || !double.IsFinite(offset)
-            || !double.IsFinite(session.VideoOffset) || session.Width <= 0 || session.Height <= 0 || session.CaptureAreas.Count > 1)
+            || PupilTimeToVideo(session) is not { } toVideo
+            || session.Width <= 0 || session.Height <= 0 || session.CaptureAreas.Count > 1)
             return [];
         string path = Path.Combine(Path.GetDirectoryName(gazePath)!, "fixations_on_surface_" + name[SurfaceGazePrefix.Length..]);
         if (!File.Exists(path)) return [];
@@ -209,8 +235,8 @@ public static class SessionFiles
             double start = Number(1);
             double length = Number(2) / 1000;
             double x = Number(3), y = 1 - Number(4);
-            double time = start - offset - session.VideoOffset;
-            double end = Math.Min(time + length, videoDuration ?? double.PositiveInfinity);
+            double time = toVideo(start);
+            double end = Math.Min(toVideo(start + length), videoDuration ?? double.PositiveInfinity);
             double frameDistance = Math.Abs(Number(6) - (start + length / 2));
             if (!double.IsFinite(time) || !double.IsFinite(end) || !double.IsFinite(frameDistance)
                 || !double.IsFinite(x) || x < 0 || x > 1 || !double.IsFinite(y) || y < 0 || y > 1)
@@ -240,7 +266,7 @@ public static class SessionFiles
             var headers = csv.ReadFields() ?? [];
             if (headers.Contains("gaze_timestamp") && headers.Contains("on_surf"))
             {
-                if (session.PupilClockOffset is not double offset || !double.IsFinite(offset) || !double.IsFinite(session.VideoOffset))
+                if (PupilTimeToVideo(session) is not { } toVideo)
                     throw new InvalidOperationException("This session has no valid Pupil clock offset. Import a CSV already aligned to the video.");
                 if (session.CaptureAreas.Count > 1)
                     throw new InvalidOperationException("Pupil Surface import requires a recording of the monitor covered by the selected surface. For combined displays, import a CSV already mapped to the full video.");
@@ -258,7 +284,7 @@ public static class SessionFiles
                     if (row.Length <= Math.Max(Math.Max(time, onSurface), Math.Max(x, y)))
                         throw new FormatException("Incomplete row in Pupil Surface gaze CSV.");
                     if (!bool.TryParse(row[onSurface], out var on) || !on) continue;
-                    double t = double.Parse(row[time], CultureInfo.InvariantCulture) - offset - session.VideoOffset;
+                    double t = toVideo(double.Parse(row[time], CultureInfo.InvariantCulture));
                     double nx = double.Parse(row[x], CultureInfo.InvariantCulture);
                     double ny = 1 - double.Parse(row[y], CultureInfo.InvariantCulture);
                     if (!double.IsFinite(t) || t < 0 || t > videoDuration

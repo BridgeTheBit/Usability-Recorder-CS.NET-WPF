@@ -46,7 +46,9 @@ public sealed class Recorder
             await foreach (var value in queue.Reader.ReadAllAsync()) await stream.WriteLineAsync(JsonSerializer.Serialize(value));
         });
         clock.Restart();
-        double epoch = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - Elapsed;
+        double beforeEpoch = Elapsed;
+        double utc = (DateTime.UtcNow.Ticks - DateTime.UnixEpoch.Ticks) / (double)TimeSpan.TicksPerSecond;
+        double epoch = utc - (beforeEpoch + Elapsed) / 2;
         var ready = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
         var start = new ProcessStartInfo(FFmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardError = true };
         string[] args = ["-y", "-hide_banner", "-copyts", "-f", "gdigrab", "-framerate", config.Fps.ToString(), "-draw_mouse", "1", "-offset_x", bounds.Left.ToString(CultureInfo.InvariantCulture), "-offset_y", bounds.Top.ToString(CultureInfo.InvariantCulture), "-video_size", $"{bounds.Width}x{bounds.Height}", "-i", "desktop", "-vf", "showinfo,setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", "-fps_mode", "vfr", "-movflags", "+faststart", Path.Combine(Current.Folder, "screen_recording.mp4")];
@@ -97,7 +99,10 @@ public sealed class Recorder
                         pupilFolder = Path.GetFullPath(Path.Combine(Current.Folder, "eye-tracker"));
                         Directory.CreateDirectory(pupilFolder);
                     }
-                    Current.PupilClockOffset = await PupilClient.Start(config.PupilAddress, () => Elapsed, pupilFolder);
+                    var sample = await PupilClient.Start(config.PupilAddress, () => Elapsed, pupilFolder);
+                    Current.PupilClockStart = sample;
+                    Current.PupilClockOffset = sample.PupilTime - sample.Elapsed;
+                    journal?.Write("pupil", "clock_start", sample);
                     journal?.Write("pupil", "recording_destination", new { folder = pupilFolder });
                 }
                 pupilStarted = true; journal?.Write("pupil", "recording_started", new { Current.PupilClockOffset });
@@ -135,9 +140,15 @@ public sealed class Recorder
         accepting = false; journal?.Write("session", "stop_requested", new { elapsed = stop });
         input?.Dispose(); input = null; journal?.Write("input", "hooks_stopped");
         if (browser != null) { browser.SetRecording(false); journal?.Write("browser", "recording_disabled"); }
+        bool sampleEndClock = false;
         if (pupilStarted)
         {
-            try { if (settings.PupilRealtime) await PupilClient.Realtime(settings.PupilAddress, "recording:stop_and_save"); else await PupilClient.Stop(settings.PupilAddress); } catch (Exception e) { errors.Add(e.Message); }
+            try
+            {
+                if (settings.PupilRealtime) await PupilClient.Realtime(settings.PupilAddress, "recording:stop_and_save");
+                else { await PupilClient.Stop(settings.PupilAddress); sampleEndClock = true; }
+            }
+            catch (Exception e) { errors.Add(e.Message); }
             pupilStarted = false; journal?.Write("pupil", "stop_requested");
         }
         if (process != null)
@@ -158,6 +169,15 @@ public sealed class Recorder
         }
         queue?.Writer.TryComplete();
         if (writer != null) { try { await writer; } catch (Exception e) { errors.Add(e.Message); } writer = null; }
+        if (sampleEndClock)
+        {
+            try
+            {
+                Current.PupilClockEnd = await PupilClient.SampleClock(settings.PupilAddress, () => Elapsed);
+                journal?.Write("pupil", "clock_end", Current.PupilClockEnd);
+            }
+            catch (Exception e) { journal?.Write("pupil", "clock_end_unavailable", new { error = e.Message }); }
+        }
         Current.TaskEnd = stop;
         Current.Duration = Math.Max(0, stop - Current.TaskStart);
         Current.Status = errors.Count == 0 ? "Complete" : "Incomplete";

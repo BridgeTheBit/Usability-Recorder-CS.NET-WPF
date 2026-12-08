@@ -47,6 +47,7 @@ public partial class MainWindow
         selected = null; events.Clear(); notes.Clear(); gaze.Clear(); fixations.Clear();
         heatKey = ""; heatBitmap = null; playing = false; PlayButton.Content = "▶";
         Overlay.Children.Clear(); Timeline.Children.Clear();
+        DrawGazeOverlay();
         PositionLabel.Text = FrameLabel.Text = Metrics.Text = SessionId.Text = CommentRange.Text = "";
         Seek.Maximum = 1; EmptyPlayer.Visibility = Visibility.Visible;
     }

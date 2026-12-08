@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 namespace Atlas.Models;
 public record RecordedEvent(double Time, string Kind, double X = 0, double Y = 0, string Detail = "", double Duration = 0);
+public sealed record PupilClockSample(double Elapsed, double PupilTime, double RoundTrip);
 public record CaptureArea(int Left, int Top, int Width, int Height)
 {
     public bool Contains(double x, double y) => x >= Left && x < Left + Width && y >= Top && y < Top + Height;
@@ -29,6 +30,8 @@ public sealed class Session : INotifyPropertyChanged
     public string Status { get; set; } = "Starting";
     public string? Error { get; set; }
     public double? PupilClockOffset { get; set; }
+    public PupilClockSample? PupilClockStart { get; set; }
+    public PupilClockSample? PupilClockEnd { get; set; }
     public int GazeDelayMs { get; set; }
     public string Folder { get; set; } = "";
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Label) ? Label : string.IsNullOrWhiteSpace(Task) ? Id : Task;

@@ -15,6 +15,7 @@ public partial class MainWindow
         string root = AppContext.BaseDirectory;
         try
         {
+            VerifyPupilClockMapping();
             Participant.Text = "CI"; TaskTitle.Text = "Windows capture verification";
             var config = new Settings { Participant = "CI", Task = TaskTitle.Text, Fps = 10, Privacy = true, Minimize = false, Browser = true };
             await recorder.Start(config);
@@ -81,6 +82,23 @@ public partial class MainWindow
             Storage.WriteJson(Path.Combine(root, "smoke-error.json"), new { Error = e.ToString() });
             closing = true; Application.Current.Shutdown(1);
         }
+    }
+    private static void VerifyPupilClockMapping()
+    {
+        var session = new Session { VideoOffset = .1, PupilClockOffset = 4999.8 };
+        void ExpectTime(double pupilTime, double expected)
+        {
+            if (SessionFiles.PupilTimeToVideo(session) is not { } map || Math.Abs(map(pupilTime) - expected) > 1e-8)
+                throw new InvalidOperationException("Pupil clock alignment produced an incorrect video timestamp.");
+        }
+        ExpectTime(5030, 30.1);
+        session.PupilClockStart = new(.2, 5000, .001);
+        session.PupilClockEnd = new(60.2, 5060.012, .001);
+        ExpectTime(5030.006, 30.1);
+        session.PupilClockEnd = new(60.2, 5060.0002, .001);
+        ExpectTime(5030, 30.1);
+        session.PupilClockEnd = new(60.2, 5070, .001);
+        ExpectTime(5030, 30.1);
     }
     private void CaptureScreenshot(string name)
     {

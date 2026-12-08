@@ -25,7 +25,6 @@ public partial class MainWindow : Window
     private List<RecordedEvent> notes = new();
     private List<RecordedEvent> gaze = new();
     private List<RecordedEvent> fixations = new();
-    private static readonly Brush GazeFill = new SolidColorBrush(Color.FromArgb(145, 250, 50, 100));
     private static readonly Brush FixationColor = Brushes.SeaGreen;
     private Line? playhead;
     private Session? selected;
@@ -71,6 +70,7 @@ public partial class MainWindow : Window
         selectedDisplay = Storage.ReadJson<Settings>(System.IO.Path.Combine(Storage.Root, "settings.json"))?.DisplaySelection ?? 0;
         RefreshDisplays();
         StartExtensionListener();
+        CompositionTarget.Rendering += RenderGaze;
         timer.Tick += Tick; timer.Start();
         Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--smoke-test")) await SmokeTest(); else { await RefreshSessions(); _ = CheckForUpdates(); } };
     }
@@ -235,6 +235,9 @@ public partial class MainWindow : Window
         if (!playing) { Video.Pause(); Video.Position = TimeSpan.Zero; }
         if (videoFileDuration is double duration) Seek.Maximum = duration;
         else if (Video.NaturalDuration.HasTimeSpan) Seek.Maximum = Video.NaturalDuration.TimeSpan.TotalSeconds;
+        if (Video.Source is { IsFile: true } source && frameTimes == null)
+            _ = (frameTimes = ReadFrameTimes(source.LocalPath)).ContinueWith(task => { _ = task.Exception; },
+                TaskContinuationOptions.OnlyOnFaulted);
         DrawTimeline();
     }
     private void MediaEnded(object sender, RoutedEventArgs e) { playing = false; PlayButton.Content = "▶"; Video.Pause(); }
@@ -292,10 +295,11 @@ public partial class MainWindow : Window
     }
     private void DrawOverlay()
     {
-        Overlay.Children.Clear(); if (selected == null) return;
+        Overlay.Children.Clear();
+        DrawGazeOverlay();
+        if (selected == null) return;
         var bounds = VideoBounds(); if (bounds.Scale <= 0) return;
         double now = PlaybackPosition;
-        double gazeTime = now - selected.GazeDelayMs / 1000.0;
         Point Map(RecordedEvent value) => new(bounds.X + (value.X - selected.Left) * bounds.Scale, bounds.Y + (value.Y - selected.Top) * bounds.Scale);
         if (HeatOption.IsChecked == true || GazeOption.IsChecked == true)
         {
@@ -325,34 +329,52 @@ public partial class MainWindow : Window
                 var marker = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(value.Detail is "B" or "F" ? 5 : 16), Background = EventColor(value.Detail), Opacity = 1 - (now - value.Time) * 0.8, Child = new TextBlock { Text = value.Detail switch { "B" => "◀", "F" => "▶", _ => value.Detail }, Foreground = Brushes.Black, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
                 Canvas.SetLeft(marker, point.X - 16); Canvas.SetTop(marker, point.Y - 16); Overlay.Children.Add(marker);
             }
-        if (FixationOption.IsChecked == true
-            && fixations.LastOrDefault(f => f.Time <= gazeTime && f.Time + f.Duration > gazeTime) is { } fixation)
-        {
-            var point = Map(fixation);
-            var ring = new Ellipse { Width = 32, Height = 32, Stroke = FixationColor, StrokeThickness = 2 };
-            Canvas.SetLeft(ring, point.X - 16); Canvas.SetTop(ring, point.Y - 16); Overlay.Children.Add(ring);
-        }
-        if (GazePointOption.IsChecked == true && gaze.Count > 0 && gazeTime <= gaze[^1].Time
-            && WindowEvents(gaze, gazeTime - 0.05, gazeTime).LastOrDefault() is { } sample)
-        {
-            var point = Map(sample);
-            const double diameter = 20;
-            var marker = new Ellipse
-            {
-                Width = diameter,
-                Height = diameter,
-                Fill = GazeFill
-            };
-            Canvas.SetLeft(marker, point.X - diameter / 2);
-            Canvas.SetTop(marker, point.Y - diameter / 2);
-            Overlay.Children.Add(marker);
-        }
         var comment = notes.LastOrDefault(x => x.Time <= now && x.Time + Math.Max(3, x.Duration) > now);
         if (comment != null)
         {
             var label = new Border { Background = new SolidColorBrush(Color.FromArgb(190, 10, 18, 30)), CornerRadius = new CornerRadius(8), Padding = new Thickness(12), MaxWidth = Math.Max(100, Overlay.ActualWidth - 40), Child = new TextBlock { Text = comment.Detail, FontSize = 20, FontWeight = FontWeights.Bold, Foreground = Brushes.Yellow, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center } };
             label.Measure(new Size(Overlay.ActualWidth - 40, 200));
             Canvas.SetLeft(label, (Overlay.ActualWidth - label.DesiredSize.Width) / 2); Canvas.SetTop(label, Math.Max(0, Overlay.ActualHeight - label.DesiredSize.Height - 24)); Overlay.Children.Add(label);
+        }
+    }
+    private void RenderGaze(object? sender, EventArgs e)
+    {
+        if (playing && PlaybackPage.Visibility == Visibility.Visible) DrawGazeOverlay();
+    }
+
+    private void DrawGazeOverlay()
+    {
+        if (GazeDot == null || FixationRing == null) return;
+        var bounds = VideoBounds();
+        if (selected is not { } session || bounds.Scale <= 0)
+        {
+            GazeDot.Visibility = FixationRing.Visibility = Visibility.Collapsed;
+            return;
+        }
+        double time = PlaybackPosition;
+        // The playback clock advances between frames. Keep gaze on the same
+        // frame timestamp until the next recorded picture becomes due.
+        if (playing && frameTimes is { IsCompletedSuccessfully: true })
+        {
+            var times = frameTimes.Result;
+            int index = Array.BinarySearch(times, time);
+            if (index < 0) index = ~index - 1;
+            if (index >= 0) time = times[index];
+        }
+        double gazeTime = time - session.GazeDelayMs / 1000.0;
+        var fixation = FixationOption.IsChecked == true
+            ? fixations.LastOrDefault(f => f.Time <= gazeTime && f.Time + f.Duration > gazeTime) : null;
+        var sample = GazePointOption.IsChecked == true && gaze.Count > 0 && gazeTime <= gaze[^1].Time
+            ? WindowEvents(gaze, gazeTime - 0.05, gazeTime).LastOrDefault() : null;
+        Place(FixationRing, fixation);
+        Place(GazeDot, sample);
+
+        void Place(Ellipse marker, RecordedEvent? point)
+        {
+            if (point == null) { marker.Visibility = Visibility.Collapsed; return; }
+            Canvas.SetLeft(marker, bounds.X + (point.X - session.Left) * bounds.Scale - marker.Width / 2);
+            Canvas.SetTop(marker, bounds.Y + (point.Y - session.Top) * bounds.Scale - marker.Height / 2);
+            marker.Visibility = Visibility.Visible;
         }
     }
     private void DrawHeat(Canvas target, IEnumerable<RecordedEvent> source, Func<RecordedEvent, Point> map)
@@ -608,6 +630,6 @@ public partial class MainWindow : Window
         if (busy) { Status.Text = "Wait for the current recording operation to finish."; return; }
         await FinishRecording();
         try { Storage.WriteJson(System.IO.Path.Combine(Storage.Root, "settings.json"), ReadSettings()); } catch (Exception) { }
-        timer.Stop(); ResetPausedFrame(); if (extensionBridge != null) await extensionBridge.DisposeAsync(); Video.Close(); NativeInput.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); closing = true; Close();
+        timer.Stop(); CompositionTarget.Rendering -= RenderGaze; ResetPausedFrame(); if (extensionBridge != null) await extensionBridge.DisposeAsync(); Video.Close(); NativeInput.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); closing = true; Close();
     }
 }
