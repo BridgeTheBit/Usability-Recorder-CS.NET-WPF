@@ -254,6 +254,49 @@ public static class SessionFiles
         return byId.Values.Select(value => value.Event).OrderBy(value => value.Time).ToList();
     }
 
+    internal static List<RecordedEvent> ReadValidationGaze(string path, Session session)
+    {
+        using var csv = Parser(path);
+        return ReadSurfaceGaze(csv, csv.ReadFields() ?? [], session, null, minimumConfidence: .6);
+    }
+
+    private static List<RecordedEvent> ReadSurfaceGaze(TextFieldParser csv, string[] headers,
+        Session session, double? videoDuration, double? minimumConfidence = null)
+    {
+        if (PupilTimeToVideo(session) is not { } toVideo)
+            throw new InvalidOperationException("This session has no valid Pupil clock synchronization.");
+        if (session.CaptureAreas.Count > 1 || session.Width <= 0 || session.Height <= 0)
+            throw new InvalidOperationException("Pupil Surface import requires the dimensions of a single captured monitor.");
+
+        int time = Array.IndexOf(headers, "gaze_timestamp");
+        int x = Array.IndexOf(headers, "x_norm");
+        int y = Array.IndexOf(headers, "y_norm");
+        int onSurface = Array.IndexOf(headers, "on_surf");
+        int confidence = Array.IndexOf(headers, "confidence");
+        if (time < 0 || x < 0 || y < 0 || onSurface < 0 || minimumConfidence.HasValue && confidence < 0)
+            throw new FormatException("Select a Pupil Player gaze_positions_on_surface CSV with the required gaze columns.");
+        int lastColumn = Math.Max(Math.Max(time, onSurface), Math.Max(x, y));
+        if (minimumConfidence.HasValue) lastColumn = Math.Max(lastColumn, confidence);
+
+        var samples = new List<RecordedEvent>();
+        while (!csv.EndOfData)
+        {
+            var row = csv.ReadFields()!;
+            if (row.Length <= lastColumn) throw new FormatException("Incomplete row in Pupil Surface gaze CSV.");
+            if (!bool.TryParse(row[onSurface], out bool on) || !on) continue;
+            if (minimumConfidence is double minimum && (!double.TryParse(row[confidence], NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double quality) || !double.IsFinite(quality) || quality < minimum)) continue;
+            double t = toVideo(double.Parse(row[time], CultureInfo.InvariantCulture));
+            double nx = double.Parse(row[x], CultureInfo.InvariantCulture);
+            double ny = 1 - double.Parse(row[y], CultureInfo.InvariantCulture);
+            if (!double.IsFinite(t) || t < 0 || t > videoDuration
+                || !double.IsFinite(nx) || nx < 0 || nx > 1 || !double.IsFinite(ny) || ny < 0 || ny > 1)
+                continue;
+            samples.Add(new(t, "gaze", session.Left + nx * session.Width, session.Top + ny * session.Height));
+        }
+        return samples.OrderBy(sample => sample.Time).ToList();
+    }
+
     public static List<RecordedEvent> ImportGaze(string path, Session session, double? videoDuration)
     {
         if (session.Width <= 0 || session.Height <= 0)
@@ -266,33 +309,7 @@ public static class SessionFiles
             var headers = csv.ReadFields() ?? [];
             if (headers.Contains("gaze_timestamp") && headers.Contains("on_surf"))
             {
-                if (PupilTimeToVideo(session) is not { } toVideo)
-                    throw new InvalidOperationException("This session has no valid Pupil clock offset. Import a CSV already aligned to the video.");
-                if (session.CaptureAreas.Count > 1)
-                    throw new InvalidOperationException("Pupil Surface import requires a recording of the monitor covered by the selected surface. For combined displays, import a CSV already mapped to the full video.");
-
-                int time = Array.IndexOf(headers, "gaze_timestamp");
-                int x = Array.IndexOf(headers, "x_norm");
-                int y = Array.IndexOf(headers, "y_norm");
-                int onSurface = Array.IndexOf(headers, "on_surf");
-                if (x < 0 || y < 0) throw new FormatException("Pupil Surface CSV requires x_norm and y_norm.");
-
-                samples = [];
-                while (!csv.EndOfData)
-                {
-                    var row = csv.ReadFields()!;
-                    if (row.Length <= Math.Max(Math.Max(time, onSurface), Math.Max(x, y)))
-                        throw new FormatException("Incomplete row in Pupil Surface gaze CSV.");
-                    if (!bool.TryParse(row[onSurface], out var on) || !on) continue;
-                    double t = toVideo(double.Parse(row[time], CultureInfo.InvariantCulture));
-                    double nx = double.Parse(row[x], CultureInfo.InvariantCulture);
-                    double ny = 1 - double.Parse(row[y], CultureInfo.InvariantCulture);
-                    if (!double.IsFinite(t) || t < 0 || t > videoDuration
-                        || !double.IsFinite(nx) || nx < 0 || nx > 1 || !double.IsFinite(ny) || ny < 0 || ny > 1)
-                        continue;
-                    samples.Add(new(t, "gaze", session.Left + nx * session.Width, session.Top + ny * session.Height));
-                }
-                samples = samples.OrderBy(sample => sample.Time).ToList();
+                samples = ReadSurfaceGaze(csv, headers, session, videoDuration);
                 if (samples.Count == 0) throw new FormatException("No usable Pupil gaze samples overlap this video.");
                 KeepSurfaceExport(path, session.Folder);
             }

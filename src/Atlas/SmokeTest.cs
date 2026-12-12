@@ -16,6 +16,7 @@ public partial class MainWindow
         try
         {
             VerifyPupilClockMapping();
+            VerifyGazeValidation();
             Participant.Text = "CI"; TaskTitle.Text = "Windows capture verification";
             var config = new Settings { Participant = "CI", Task = TaskTitle.Text, Fps = 10, Privacy = true, Minimize = false, Browser = true };
             await recorder.Start(config);
@@ -83,6 +84,19 @@ public partial class MainWindow
             closing = true; Application.Current.Shutdown(1);
         }
     }
+    private void VerifyGazeValidation()
+    {
+        var session = new Session { VideoOffset = .25 };
+        var clicks = new[] { new TargetClick(1, 1, 10.25, 100, 200), new TargetClick(2, 1, 20.25, 100, 200) };
+        var rows = GazeValidation.Compare(session, clicks,
+            [new(9.4, "gaze", 0, 0), new(9.6, "gaze", 103, 204), new(9.8, "gaze", 103, 204), new(9.9, "gaze", 300, 400)]);
+        if (rows.Length != 9 || rows[0].ValidTrials != 1 || rows[0].Samples != 3
+            || rows[0].DeltaX != 3 || rows[0].DeltaY != 4 || rows[0].Distance != 5
+            || rows[1].Distance != null)
+            throw new InvalidOperationException("Nine-point gaze validation report mismatch.");
+        new GazeValidationWindow(new Settings()) { Owner = this }.Close();
+    }
+
     private static void VerifyPupilClockMapping()
     {
         var session = new Session { VideoOffset = .1, PupilClockOffset = 4999.8 };

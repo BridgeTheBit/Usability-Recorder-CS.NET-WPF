@@ -1,0 +1,58 @@
+<Window x:Class="Atlas.GazeValidationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="9-point gaze test — Atlas" Width="930" Height="690" MinWidth="770" MinHeight="540"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Record nine targets" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock Margin="0,6,0,12" TextWrapping="Wrap"
+                       Text="Calibrate Pupil Core and keep the monitor and its markers visible to the world camera. Complete three rounds on one monitor. You can define the Surface after recording."/>
+            <WrapPanel x:Name="CaptureControls">
+                <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Monitor"/>
+                    <ComboBox x:Name="MonitorChoice" MinWidth="200" Margin="0,6,0,8" DisplayMemberPath="Label"/>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Pupil Core Remote address"/>
+                    <TextBox x:Name="RemoteAddress" Width="205" Margin="0,6,0,8" Padding="8,5"/>
+                </StackPanel>
+                <Button Content="Start test" Click="StartTest" VerticalAlignment="Center"/>
+            </WrapPanel>
+        </StackPanel>
+        <StackPanel Grid.Row="1" Margin="0,18,0,12">
+            <TextBlock Text="Compare with a Surface export" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock Margin="0,6,0,8" TextWrapping="Wrap"
+                       Text="In Pupil Player, define the Surface using the monitor edges and export gaze. Select that CSV here. Re-export and compare again to test another Surface definition on the same recording."/>
+            <WrapPanel x:Name="ReportControls">
+                <Button Content="Open saved test" Click="OpenSavedTest"/>
+                <Button x:Name="OpenRecordingButton" Content="Open recording folder" Click="OpenRecordingFolder" IsEnabled="False"/>
+                <Button x:Name="CompareButton" Content="Compare Surface CSV" Click="CompareSurface" IsEnabled="False"/>
+                <Button x:Name="SaveReportButton" Content="Save report CSV" Click="SaveReport" IsEnabled="False"/>
+            </WrapPanel>
+            <TextBlock x:Name="TestLabel" Margin="0,8,0,0" TextWrapping="Wrap" Text="No test selected."/>
+            <TextBlock x:Name="SurfaceLabel" Margin="0,3,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <DataGrid x:Name="Results" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
+                  Background="{DynamicResource Panel}" RowBackground="{DynamicResource Panel}" AlternatingRowBackground="{DynamicResource Elevated}"
+                  Foreground="{DynamicResource Text}" ColumnHeaderStyle="{StaticResource AtlasColumnHeader}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Point" Binding="{Binding Point}" Width="*"/>
+                <DataGridTextColumn Header="Clicks" Binding="{Binding Clicks}" Width="*"/>
+                <DataGridTextColumn Header="Valid trials" Binding="{Binding ValidTrials}" Width="*"/>
+                <DataGridTextColumn Header="Samples" Binding="{Binding Samples}" Width="*"/>
+                <DataGridTextColumn Header="ΔX (px)" Binding="{Binding DeltaX, StringFormat=N2, TargetNullValue=—}" Width="*"/>
+                <DataGridTextColumn Header="ΔY (px)" Binding="{Binding DeltaY, StringFormat=N2, TargetNullValue=—}" Width="*"/>
+                <DataGridTextColumn Header="Distance (px)" Binding="{Binding Distance, StringFormat=N2, TargetNullValue=—}" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+        <StackPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
+                       Text="Points are numbered left to right, top to bottom. Positive ΔX is right and positive ΔY is down. Each trial uses the median gaze in the 500 ms before the click (at least 3 on-surface samples with confidence ≥ 0.60). Each row reports medians across valid trials."/>
+            <TextBlock x:Name="ResultStatus" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Accent}"/>
+        </StackPanel>
+    </Grid>
+</Window>

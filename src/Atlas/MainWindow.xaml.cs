@@ -170,6 +170,20 @@ public partial class MainWindow : Window
     }
     private void ShowRecord(object sender, RoutedEventArgs e) { if (!recording) Status.Text = ""; RefreshDisplays(); RecordPage.Visibility = Visibility.Visible; PlaybackPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PageTitle.Text = "New Record"; Video.Pause(); playing = false; PlayButton.Content = "▶"; }
     private void ShowPlayback(object sender, RoutedEventArgs e) { if (!recording) Status.Text = ""; RecordPage.Visibility = Visibility.Collapsed; AnalysisPage.Visibility = Visibility.Collapsed; PlaybackPage.Visibility = Visibility.Visible; PageTitle.Text = "Playback"; }
+    private async void OpenGazeValidation(object sender, RoutedEventArgs e)
+    {
+        if (recording || busy) return;
+        if (playing) TogglePlay(this, new());
+        busy = true;
+        try
+        {
+            var dialog = new GazeValidationWindow(ReadSettings()) { Owner = this };
+            dialog.ShowDialog();
+            if (dialog.RecordedTest) await RefreshSessions();
+        }
+        catch (Exception ex) { Report(ex); }
+        finally { busy = false; }
+    }
     private async Task RefreshSessions(string? root = null)
     {
         root ??= System.IO.Path.Combine(projectRoot, "sessions");

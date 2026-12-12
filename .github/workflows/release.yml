@@ -61,27 +61,27 @@ jobs:
           Remove-Item dist/app/smoke-* -Force -ErrorAction SilentlyContinue
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/Atlas.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-          Compress-Archive dist/app/* dist/Atlas-1.2.8-windows-x64-portable.zip
+          Compress-Archive dist/app/* dist/Atlas-1.2.9-windows-x64-portable.zip
           Get-FileHash dist/installer/*.exe,dist/*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Atlas-Windows-1.2.8
+          name: Atlas-Windows-1.2.9
           path: |
             dist/installer/*.exe
             dist/*.zip
             dist/SHA256SUMS.txt
       - name: Publish release
-        if: github.ref == 'refs/tags/v1.2.8'
+        if: github.ref == 'refs/tags/v1.2.9'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           if (-not $env:GH_TOKEN) { Write-Host "Release token unavailable; installer is in the Actions artifact."; exit 0 }
-          gh release view v1.2.8 --json tagName 2>$null
+          gh release view v1.2.9 --json tagName 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create v1.2.8 dist/installer/*.exe dist/*.zip dist/SHA256SUMS.txt --verify-tag --title 'Atlas WPF 1.2.8' --notes-file RELEASE_NOTES.md --latest
+            gh release create v1.2.9 dist/installer/*.exe dist/*.zip dist/SHA256SUMS.txt --verify-tag --title 'Atlas WPF 1.2.9' --notes-file RELEASE_NOTES.md --latest
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
-            gh release upload v1.2.8 dist/installer/*.exe dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release upload v1.2.9 dist/installer/*.exe dist/*.zip dist/SHA256SUMS.txt --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
           }
